@@ -1,4 +1,4 @@
-```php
+
 <?php
 
 require_once "../auth/check_auth.php";
@@ -1559,4 +1559,4 @@ if (productSelect && batchSelect) {
 </body>
 
 </html>
-```
+

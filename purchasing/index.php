@@ -1,3 +1,4 @@
+```php
 <?php
 
 require_once "../auth/check_auth.php";
@@ -6,7 +7,7 @@ require_once "../config/database.php";
 $is_admin = isset($_SESSION["role"]) && $_SESSION["role"] === "admin";
 
 /* =========================
-   DASHBOARD COUNTS
+   PURCHASE ORDER COUNTS
 ========================= */
 
 $po_counts = [
@@ -32,13 +33,18 @@ $stmt = $pdo->query("
 $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if ($row) {
+
     foreach ($po_counts as $key => $value) {
-        $po_counts[$key] = (int)($row[$key] ?? 0);
+
+        $po_counts[$key] =
+            (int)($row[$key] ?? 0);
+
     }
 }
 
+
 /* =========================
-   GRN COUNTS
+   GOODS RECEIVED COUNTS
 ========================= */
 
 $grn_counts = [
@@ -62,12 +68,63 @@ $stmt = $pdo->query("
 $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if ($row) {
+
     foreach ($grn_counts as $key => $value) {
-        $grn_counts[$key] = (int)($row[$key] ?? 0);
+
+        $grn_counts[$key] =
+            (int)($row[$key] ?? 0);
+
+    }
+}
+
+
+/* =========================
+   PURCHASE INVOICE COUNTS
+========================= */
+
+$invoice_counts = [
+    "total" => 0,
+    "draft" => 0,
+    "unpaid" => 0,
+    "partially_paid" => 0,
+    "paid" => 0,
+    "overdue" => 0,
+    "cancelled" => 0
+];
+
+$stmt = $pdo->query("
+    SELECT
+        COUNT(*) AS total,
+
+        SUM(status = 'DRAFT') AS draft,
+
+        SUM(status = 'UNPAID') AS unpaid,
+
+        SUM(status = 'PARTIALLY_PAID') AS partially_paid,
+
+        SUM(status = 'PAID') AS paid,
+
+        SUM(status = 'OVERDUE') AS overdue,
+
+        SUM(status = 'CANCELLED') AS cancelled
+
+    FROM purchase_invoices
+");
+
+$row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+if ($row) {
+
+    foreach ($invoice_counts as $key => $value) {
+
+        $invoice_counts[$key] =
+            (int)($row[$key] ?? 0);
+
     }
 }
 
 ?>
+
 <!DOCTYPE html>
 <html lang="en">
 
@@ -75,7 +132,10 @@ if ($row) {
 
 <meta charset="UTF-8">
 
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0"
+>
 
 <title>Purchasing Dashboard</title>
 
@@ -140,7 +200,9 @@ body {
     background: white;
     padding: 20px;
     border-radius: 8px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    box-shadow:
+        0 2px 8px
+        rgba(0,0,0,0.08);
 }
 
 .card-title {
@@ -166,13 +228,17 @@ body {
     border-radius: 8px;
     text-decoration: none;
     color: #222;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    box-shadow:
+        0 2px 8px
+        rgba(0,0,0,0.08);
     transition: 0.2s;
 }
 
 .nav-card:hover {
     transform: translateY(-2px);
-    box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+    box-shadow:
+        0 4px 14px
+        rgba(0,0,0,0.12);
 }
 
 .nav-icon {
@@ -244,35 +310,48 @@ body {
 
 <div class="container">
 
-    <!-- HEADER -->
+
+    <!-- =====================================================
+         HEADER
+    ====================================================== -->
 
     <div class="header">
 
         <div>
 
-            <h1>Purchasing Dashboard</h1>
+            <h1>
+                Purchasing Dashboard
+            </h1>
 
             <p>
-                Manage purchase orders, goods received, invoices,
-                payments and supplier returns.
+                Manage purchase orders, goods received,
+                invoices, payments and supplier returns.
             </p>
 
         </div>
 
-        <a href="../dashboard/index.php" class="back-link">
+        <a
+            href="../dashboard/index.php"
+            class="back-link"
+        >
             ← Main Dashboard
         </a>
 
     </div>
 
 
-    <!-- PURCHASE ORDER SUMMARY -->
+    <!-- =====================================================
+         PURCHASE ORDER SUMMARY
+    ====================================================== -->
 
     <div class="section">
 
-        <h2>Purchase Orders</h2>
+        <h2>
+            Purchase Orders
+        </h2>
 
         <div class="cards">
+
 
             <div class="card">
 
@@ -330,13 +409,18 @@ body {
     </div>
 
 
-    <!-- GRN SUMMARY -->
+    <!-- =====================================================
+         GOODS RECEIVED SUMMARY
+    ====================================================== -->
 
     <div class="section">
 
-        <h2>Goods Received</h2>
+        <h2>
+            Goods Received
+        </h2>
 
         <div class="cards">
+
 
             <div class="card">
 
@@ -358,7 +442,13 @@ body {
                 </div>
 
                 <div class="card-number">
-                    <?= $grn_counts["received"] + $grn_counts["partially_accepted"] ?>
+
+                    <?= 
+                        $grn_counts["received"]
+                        +
+                        $grn_counts["partially_accepted"]
+                    ?>
+
                 </div>
 
             </div>
@@ -394,18 +484,27 @@ body {
     </div>
 
 
-    <!-- PURCHASING NAVIGATION -->
+    <!-- =====================================================
+         PURCHASING NAVIGATION
+    ====================================================== -->
 
     <div class="section">
 
-        <h2>Purchasing Modules</h2>
+        <h2>
+            Purchasing Modules
+        </h2>
 
         <div class="navigation">
 
 
-            <!-- PURCHASE ORDERS -->
+            <!-- =================================================
+                 PURCHASE ORDERS
+            ================================================== -->
 
-            <a href="purchase_orders.php" class="nav-card">
+            <a
+                href="purchase_orders.php"
+                class="nav-card"
+            >
 
                 <div class="nav-icon">
                     📋
@@ -416,20 +515,30 @@ body {
                 </div>
 
                 <div class="nav-description">
-                    Create, view, edit, submit and approve
-                    purchase orders.
+
+                    Create, view, edit, submit
+                    and approve purchase orders.
+
                 </div>
 
                 <span class="badge">
-                    <?= $po_counts["total"] ?> orders
+
+                    <?= $po_counts["total"] ?>
+                    orders
+
                 </span>
 
             </a>
 
 
-            <!-- GOODS RECEIVED -->
+            <!-- =================================================
+                 GOODS RECEIVED
+            ================================================== -->
 
-            <a href="goods_received.php" class="nav-card">
+            <a
+                href="goods_received.php"
+                class="nav-card"
+            >
 
                 <div class="nav-icon">
                     📦
@@ -440,22 +549,33 @@ body {
                 </div>
 
                 <div class="nav-description">
+
                     Record deliveries from suppliers,
-                    review GRNs and complete accepted receipts.
+                    review GRNs and complete
+                    accepted receipts.
+
                 </div>
 
                 <span class="badge">
-                    <?= $grn_counts["total"] ?> GRNs
+
+                    <?= $grn_counts["total"] ?>
+                    GRNs
+
                 </span>
 
             </a>
 
 
-            <!-- CREATE GRN -->
+            <!-- =================================================
+                 CREATE GOODS RECEIVED
+            ================================================== -->
 
             <?php if ($is_admin): ?>
 
-                <a href="purchase_orders.php?grn=1" class="nav-card">
+                <a
+                    href="purchase_orders.php?grn=1"
+                    class="nav-card"
+                >
 
                     <div class="nav-icon">
                         ➕
@@ -466,8 +586,10 @@ body {
                     </div>
 
                     <div class="nav-description">
+
                         Select an approved purchase order
                         and create a Goods Received Note.
+
                     </div>
 
                     <span class="badge">
@@ -479,9 +601,14 @@ body {
             <?php endif; ?>
 
 
-            <!-- SUPPLIERS -->
+            <!-- =================================================
+                 SUPPLIERS
+            ================================================== -->
 
-            <a href="../suppliers/index.php" class="nav-card">
+            <a
+                href="../suppliers/index.php"
+                class="nav-card"
+            >
 
                 <div class="nav-icon">
                     🏢
@@ -492,16 +619,23 @@ body {
                 </div>
 
                 <div class="nav-description">
+
                     Manage supplier information,
                     contacts and supplier status.
+
                 </div>
 
             </a>
 
 
-            <!-- PURCHASE INVOICES -->
+            <!-- =================================================
+                 PURCHASE INVOICES
+            ================================================== -->
 
-            <a href="purchase_invoices.php" class="nav-card">
+            <a
+                href="purchase_invoices.php"
+                class="nav-card"
+            >
 
                 <div class="nav-icon">
                     🧾
@@ -512,20 +646,30 @@ body {
                 </div>
 
                 <div class="nav-description">
-                    Manage supplier invoices,
-                    balances and accounts payable.
+
+                    Create, view and manage supplier
+                    purchase invoices and balances.
+
                 </div>
 
                 <span class="badge">
-                    Coming next
+
+                    <?= $invoice_counts["total"] ?>
+                    invoices
+
                 </span>
 
             </a>
 
 
-            <!-- PAYMENTS -->
+            <!-- =================================================
+                 SUPPLIER PAYMENTS
+            ================================================== -->
 
-            <a href="purchase_payments.php" class="nav-card">
+            <a
+                href="purchase_payments.php"
+                class="nav-card"
+            >
 
                 <div class="nav-icon">
                     💳
@@ -536,8 +680,10 @@ body {
                 </div>
 
                 <div class="nav-description">
+
                     Record and manage payments made
                     against supplier invoices.
+
                 </div>
 
                 <span class="badge">
@@ -547,9 +693,14 @@ body {
             </a>
 
 
-            <!-- PURCHASE RETURNS -->
+            <!-- =================================================
+                 PURCHASE RETURNS
+            ================================================== -->
 
-            <a href="purchase_returns.php" class="nav-card">
+            <a
+                href="purchase_returns.php"
+                class="nav-card"
+            >
 
                 <div class="nav-icon">
                     ↩️
@@ -560,8 +711,10 @@ body {
                 </div>
 
                 <div class="nav-description">
+
                     Manage goods returned to suppliers
                     and return quantities.
+
                 </div>
 
                 <span class="badge">
@@ -571,9 +724,14 @@ body {
             </a>
 
 
-            <!-- AUDIT -->
+            <!-- =================================================
+                 PURCHASE AUDIT
+            ================================================== -->
 
-            <a href="purchase_audit.php" class="nav-card">
+            <a
+                href="purchase_audit.php"
+                class="nav-card"
+            >
 
                 <div class="nav-icon">
                     🔎
@@ -584,8 +742,10 @@ body {
                 </div>
 
                 <div class="nav-description">
+
                     Review purchasing actions and
                     transaction history.
+
                 </div>
 
                 <span class="badge">
@@ -594,25 +754,34 @@ body {
 
             </a>
 
+
         </div>
 
     </div>
 
 
+    <!-- =====================================================
+         ADMIN NOTE
+    ====================================================== -->
+
     <?php if (!$is_admin): ?>
 
         <div class="admin-note">
 
-            Some purchasing functions are restricted to
-            administrators. You can still view available
-            purchasing records according to your permissions.
+            Some purchasing functions are restricted
+            to administrators.
+
+            You can still view available purchasing
+            records according to your permissions.
 
         </div>
 
     <?php endif; ?>
+
 
 </div>
 
 </body>
 
 </html>
+```

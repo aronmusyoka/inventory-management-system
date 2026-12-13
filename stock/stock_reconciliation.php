@@ -1,4 +1,4 @@
-```php
+
 <?php
 
 require_once "../auth/check_auth.php";
@@ -2208,4 +2208,4 @@ physicalStock.addEventListener(
 </body>
 
 </html>
-```
+

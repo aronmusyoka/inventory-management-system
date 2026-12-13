@@ -1,20 +1,16 @@
-```php
 <?php
 
 require_once "../auth/check_auth.php";
 require_once "../config/database.php";
 
-$conn = new mysqli($host, $username, $password, $db_name);
-
-if ($conn->connect_error) {
-    die("Database connection failed: " . $conn->connect_error);
+if (!isset($pdo) || !($pdo instanceof PDO)) {
+    die("Database connection failed. PDO connection was not found.");
 }
-
-$conn->set_charset("utf8mb4");
 
 $isAdmin = ($_SESSION["role"] ?? "") === "admin";
 
 if (!$isAdmin) {
+    http_response_code(403);
     die("Access denied. Administrator privileges required.");
 }
 
@@ -37,9 +33,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $batch_id = (int)($_POST["batch_id"] ?? 0);
 
     $physical_quantity_raw = $_POST["physical_quantity"] ?? "";
-
     $notes = trim($_POST["notes"] ?? "");
-
 
     /*
     |--------------------------------------------------------------------------
@@ -66,7 +60,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         $physical_quantity = (float)$physical_quantity_raw;
 
-
         if ($physical_quantity < 0) {
 
             $error = "Physical quantity cannot be negative.";
@@ -75,8 +68,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             try {
 
-                $conn->begin_transaction();
-
+                $pdo->beginTransaction();
 
                 /*
                 |--------------------------------------------------------------------------
@@ -84,7 +76,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 |--------------------------------------------------------------------------
                 */
 
-                $stmt = $conn->prepare("
+                $stmt = $pdo->prepare("
                     SELECT
                         id,
                         product_name,
@@ -92,33 +84,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         current_stock,
                         unit
                     FROM products
-                    WHERE id = ?
+                    WHERE id = :product_id
                     AND status = 'Active'
                     FOR UPDATE
                 ");
 
-                if (!$stmt) {
-                    throw new Exception("Failed to prepare product query.");
-                }
+                $stmt->execute([
+                    ":product_id" => $product_id
+                ]);
 
-                $stmt->bind_param(
-                    "i",
-                    $product_id
-                );
-
-                $stmt->execute();
-
-                $result = $stmt->get_result();
-
-                $product = $result->fetch_assoc();
-
-                $stmt->close();
-
+                $product = $stmt->fetch(PDO::FETCH_ASSOC);
 
                 if (!$product) {
-                    throw new Exception("Product not found.");
+                    throw new RuntimeException("Product not found.");
                 }
-
 
                 /*
                 |--------------------------------------------------------------------------
@@ -126,7 +105,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 |--------------------------------------------------------------------------
                 */
 
-                $stmt = $conn->prepare("
+                $stmt = $pdo->prepare("
                     SELECT
                         id,
                         product_id,
@@ -135,36 +114,23 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         quantity,
                         status
                     FROM product_expiry
-                    WHERE id = ?
-                    AND product_id = ?
+                    WHERE id = :batch_id
+                    AND product_id = :product_id
                     FOR UPDATE
                 ");
 
-                if (!$stmt) {
-                    throw new Exception("Failed to prepare batch query.");
-                }
+                $stmt->execute([
+                    ":batch_id" => $batch_id,
+                    ":product_id" => $product_id
+                ]);
 
-                $stmt->bind_param(
-                    "ii",
-                    $batch_id,
-                    $product_id
-                );
-
-                $stmt->execute();
-
-                $result = $stmt->get_result();
-
-                $batch = $result->fetch_assoc();
-
-                $stmt->close();
-
+                $batch = $stmt->fetch(PDO::FETCH_ASSOC);
 
                 if (!$batch) {
-                    throw new Exception(
+                    throw new RuntimeException(
                         "Selected batch was not found for this product."
                     );
                 }
-
 
                 /*
                 |--------------------------------------------------------------------------
@@ -174,38 +140,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                 $batch_quantity = (float)$batch["quantity"];
 
-                $batch_status = strtoupper(
-                    trim($batch["status"] ?? "")
-                );
-
-
                 if ($batch_quantity < 0) {
-
-                    throw new Exception(
-                        "Invalid batch quantity."
-                    );
+                    throw new RuntimeException("Invalid batch quantity.");
                 }
-
 
                 /*
                 |--------------------------------------------------------------------------
-                | System Quantity
+                | System Quantity and Difference
                 |--------------------------------------------------------------------------
                 */
 
                 $system_quantity = $batch_quantity;
-
-
-                /*
-                |--------------------------------------------------------------------------
-                | Calculate Difference
-                |--------------------------------------------------------------------------
-                */
-
-                $difference =
-                    $physical_quantity -
-                    $system_quantity;
-
+                $difference = $physical_quantity - $system_quantity;
 
                 /*
                 |--------------------------------------------------------------------------
@@ -217,14 +163,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     "CNT-" .
                     date("Ymd") .
                     "-" .
-                    strtoupper(
-                        substr(
-                            bin2hex(random_bytes(3)),
-                            0,
-                            6
-                        )
-                    );
-
+                    strtoupper(bin2hex(random_bytes(3)));
 
                 /*
                 |--------------------------------------------------------------------------
@@ -233,13 +172,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 */
 
                 $count_date = date("Y-m-d");
-
                 $status = "COMPLETED";
+                $user_id = (int)($_SESSION["user_id"] ?? 0);
 
-                $user_id =
-                    (int)$_SESSION["user_id"];
+                if ($user_id <= 0) {
+                    throw new RuntimeException(
+                        "Unable to identify the logged-in user."
+                    );
+                }
 
-                $stmt = $conn->prepare("
+                $stmt = $pdo->prepare("
                     INSERT INTO stock_counts
                     (
                         count_number,
@@ -249,36 +191,32 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         created_by,
                         completed_at
                     )
-                    VALUES (?, ?, ?, ?, ?, NOW())
+                    VALUES
+                    (
+                        :count_number,
+                        :count_date,
+                        :status,
+                        :notes,
+                        :created_by,
+                        NOW()
+                    )
                 ");
 
-                if (!$stmt) {
-                    throw new Exception(
-                        "Failed to prepare stock count header."
-                    );
-                }
+                $stmt->execute([
+                    ":count_number" => $count_number,
+                    ":count_date" => $count_date,
+                    ":status" => $status,
+                    ":notes" => $notes,
+                    ":created_by" => $user_id
+                ]);
 
-                $stmt->bind_param(
-                    "ssssi",
-                    $count_number,
-                    $count_date,
-                    $status,
-                    $notes,
-                    $user_id
-                );
+                $stock_count_id = (int)$pdo->lastInsertId();
 
-                if (!$stmt->execute()) {
-
-                    throw new Exception(
+                if ($stock_count_id <= 0) {
+                    throw new RuntimeException(
                         "Failed to create stock count."
                     );
                 }
-
-                $stock_count_id =
-                    $conn->insert_id;
-
-                $stmt->close();
-
 
                 /*
                 |--------------------------------------------------------------------------
@@ -286,7 +224,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 |--------------------------------------------------------------------------
                 */
 
-                $stmt = $conn->prepare("
+                $stmt = $pdo->prepare("
                     INSERT INTO stock_count_items
                     (
                         stock_count_id,
@@ -297,107 +235,64 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         difference,
                         notes
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    VALUES
+                    (
+                        :stock_count_id,
+                        :product_id,
+                        :batch_id,
+                        :system_quantity,
+                        :counted_quantity,
+                        :difference,
+                        :notes
+                    )
                 ");
 
-                if (!$stmt) {
-                    throw new Exception(
-                        "Failed to prepare stock count item."
-                    );
-                }
-
-                $stmt->bind_param(
-                    "iiiddds",
-                    $stock_count_id,
-                    $product_id,
-                    $batch_id,
-                    $system_quantity,
-                    $physical_quantity,
-                    $difference,
-                    $notes
-                );
-
-                if (!$stmt->execute()) {
-
-                    throw new Exception(
-                        "Failed to save stock count item."
-                    );
-                }
-
-                $stmt->close();
-
+                $stmt->execute([
+                    ":stock_count_id" => $stock_count_id,
+                    ":product_id" => $product_id,
+                    ":batch_id" => $batch_id,
+                    ":system_quantity" => $system_quantity,
+                    ":counted_quantity" => $physical_quantity,
+                    ":difference" => $difference,
+                    ":notes" => $notes
+                ]);
 
                 /*
                 |--------------------------------------------------------------------------
                 | Record Stock History
                 |
-                | IMPORTANT:
-                |
                 | A stock count DOES NOT change inventory.
-                |
-                | Therefore:
-                |
-                | stock_before = current product stock
-                | stock_after  = current product stock
+                | stock_before and stock_after remain unchanged.
                 |--------------------------------------------------------------------------
                 */
 
-                $reason =
-                    "Physical Stock Count";
-
-                $movement_quantity =
-                    abs($difference);
-
-                $stock_before =
-                    (float)$product["current_stock"];
-
-                $stock_after =
-                    $stock_before;
-
+                $reason = "Physical Stock Count";
+                $movement_quantity = abs($difference);
+                $stock_before = (float)$product["current_stock"];
+                $stock_after = $stock_before;
 
                 $history_notes =
                     "Batch: " .
                     $batch["batch_number"] .
-                    ". " .
-                    "System batch quantity: " .
-                    number_format(
-                        $system_quantity,
-                        2
-                    ) .
+                    ". System batch quantity: " .
+                    number_format($system_quantity, 2) .
                     " " .
                     $product["unit"] .
-                    ". " .
-                    "Physical batch count: " .
-                    number_format(
-                        $physical_quantity,
-                        2
-                    ) .
+                    ". Physical batch count: " .
+                    number_format($physical_quantity, 2) .
                     " " .
                     $product["unit"] .
-                    ". " .
-                    "Variance: " .
-                    (
-                        $difference > 0
-                            ? "+"
-                            : ""
-                    ) .
-                    number_format(
-                        $difference,
-                        2
-                    ) .
+                    ". Variance: " .
+                    ($difference > 0 ? "+" : "") .
+                    number_format($difference, 2) .
                     " " .
                     $product["unit"];
 
-
                 if ($notes !== "") {
-
-                    $history_notes .=
-                        ". Notes: " .
-                        $notes;
+                    $history_notes .= ". Notes: " . $notes;
                 }
 
-
-                $stmt = $conn->prepare("
+                $stmt = $pdo->prepare("
                     INSERT INTO stock_movements
                     (
                         product_id,
@@ -413,47 +308,30 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     )
                     VALUES
                     (
-                        ?,
-                        ?,
+                        :product_id,
+                        :batch_id,
                         'STOCK_COUNT',
-                        ?,
-                        ?,
-                        ?,
-                        ?,
-                        ?,
-                        ?,
-                        ?
+                        :quantity,
+                        :stock_before,
+                        :stock_after,
+                        :reason,
+                        :history_notes,
+                        :created_by,
+                        :reference_number
                     )
                 ");
 
-                if (!$stmt) {
-                    throw new Exception(
-                        "Failed to prepare stock history."
-                    );
-                }
-
-                $stmt->bind_param(
-                    "iidddssis",
-                    $product_id,
-                    $batch_id,
-                    $movement_quantity,
-                    $stock_before,
-                    $stock_after,
-                    $reason,
-                    $history_notes,
-                    $user_id,
-                    $count_number
-                );
-
-                if (!$stmt->execute()) {
-
-                    throw new Exception(
-                        "Failed to record stock count history."
-                    );
-                }
-
-                $stmt->close();
-
+                $stmt->execute([
+                    ":product_id" => $product_id,
+                    ":batch_id" => $batch_id,
+                    ":quantity" => $movement_quantity,
+                    ":stock_before" => $stock_before,
+                    ":stock_after" => $stock_after,
+                    ":reason" => $reason,
+                    ":history_notes" => $history_notes,
+                    ":created_by" => $user_id,
+                    ":reference_number" => $count_number
+                ]);
 
                 /*
                 |--------------------------------------------------------------------------
@@ -461,8 +339,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 |--------------------------------------------------------------------------
                 */
 
-                $conn->commit();
-
+                $pdo->commit();
 
                 /*
                 |--------------------------------------------------------------------------
@@ -471,16 +348,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 */
 
                 $difference_display =
-                    (
-                        $difference > 0
-                            ? "+"
-                            : ""
-                    ) .
-                    number_format(
-                        $difference,
-                        2
-                    );
-
+                    ($difference > 0 ? "+" : "") .
+                    number_format($difference, 2);
 
                 $message =
                     "Stock count completed successfully. " .
@@ -489,17 +358,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     ". Batch: " .
                     $batch["batch_number"] .
                     ". System quantity: " .
-                    number_format(
-                        $system_quantity,
-                        2
-                    ) .
+                    number_format($system_quantity, 2) .
                     " " .
                     $product["unit"] .
                     ". Physical quantity: " .
-                    number_format(
-                        $physical_quantity,
-                        2
-                    ) .
+                    number_format($physical_quantity, 2) .
                     " " .
                     $product["unit"] .
                     ". Variance: " .
@@ -510,7 +373,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $count_number .
                     ". Inventory was not changed.";
 
-
                 /*
                 |--------------------------------------------------------------------------
                 | Reset Form
@@ -520,9 +382,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $selected_product_id = 0;
                 $selected_batch_id = 0;
 
-            } catch (Exception $e) {
+            } catch (Throwable $e) {
 
-                $conn->rollback();
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+
+                error_log("Stock Count Error: " . $e->getMessage());
 
                 $error = $e->getMessage();
             }
@@ -539,24 +405,26 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
 $products = [];
 
-$result = $conn->query("
-    SELECT
-        id,
-        product_name,
-        sku,
-        current_stock,
-        unit
-    FROM products
-    WHERE status = 'Active'
-    ORDER BY product_name ASC
-");
+try {
 
-if ($result) {
+    $stmt = $pdo->query("
+        SELECT
+            id,
+            product_name,
+            sku,
+            current_stock,
+            unit
+        FROM products
+        WHERE status = 'Active'
+        ORDER BY product_name ASC
+    ");
 
-    while ($row = $result->fetch_assoc()) {
+    $products = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        $products[] = $row;
-    }
+} catch (Throwable $e) {
+
+    error_log("Stock Count Product Loading Error: " . $e->getMessage());
+    $error = $error ?: "Unable to load products. Please check the database.";
 }
 
 
@@ -568,32 +436,35 @@ if ($result) {
 
 $batches = [];
 
-$result = $conn->query("
-    SELECT
-        id,
-        product_id,
-        batch_number,
-        expiry_date,
-        quantity,
-        status
-    FROM product_expiry
-    WHERE quantity > 0
-    AND status IN ('ACTIVE', 'EXPIRED')
-    ORDER BY
-        product_id ASC,
-        expiry_date ASC,
-        batch_number ASC
-");
+try {
 
-if ($result) {
+    $stmt = $pdo->query("
+        SELECT
+            id,
+            product_id,
+            batch_number,
+            expiry_date,
+            quantity,
+            status
+        FROM product_expiry
+        WHERE quantity > 0
+        AND status IN ('ACTIVE', 'EXPIRED')
+        ORDER BY
+            product_id ASC,
+            expiry_date ASC,
+            batch_number ASC
+    ");
 
-    while ($row = $result->fetch_assoc()) {
+    $batches = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        $batches[] = $row;
-    }
+} catch (Throwable $e) {
+
+    error_log("Stock Count Batch Loading Error: " . $e->getMessage());
+    $error = $error ?: "Unable to load batches. Please check the database.";
 }
 
 ?>
+
 
 <!DOCTYPE html>
 <html lang="en">
@@ -1602,4 +1473,4 @@ document.getElementById(
 </body>
 
 </html>
-```
+

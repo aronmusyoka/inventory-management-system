@@ -51,19 +51,22 @@ try {
             s.supplier_name,
             u.full_name AS created_by_name
         FROM purchase_orders po
+
         INNER JOIN suppliers s
             ON s.id = po.supplier_id
+
         INNER JOIN users u
             ON u.id = po.created_by
+
         WHERE 1 = 1
     ";
 
     $params = [];
 
     /*
-    |----------------------------------------------------------------------
+    |--------------------------------------------------------------------------
     | Search
-    |----------------------------------------------------------------------
+    |--------------------------------------------------------------------------
     */
 
     if ($search !== "") {
@@ -80,9 +83,9 @@ try {
     }
 
     /*
-    |----------------------------------------------------------------------
+    |--------------------------------------------------------------------------
     | Status Filter
-    |----------------------------------------------------------------------
+    |--------------------------------------------------------------------------
     */
 
     if ($status !== "") {
@@ -119,6 +122,7 @@ try {
 
     $summary_stmt = $pdo->query("
         SELECT
+
             COUNT(*) AS total_orders,
 
             SUM(
@@ -218,6 +222,12 @@ try {
             color: #222;
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Header
+        |--------------------------------------------------------------------------
+        */
+
         .header {
             background: #1f2937;
             color: white;
@@ -234,11 +244,23 @@ try {
             color: #d1d5db;
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Container
+        |--------------------------------------------------------------------------
+        */
+
         .container {
             max-width: 1200px;
             margin: 30px auto;
             padding: 0 20px;
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Back Link
+        |--------------------------------------------------------------------------
+        */
 
         .back-link {
             display: inline-block;
@@ -247,6 +269,12 @@ try {
             color: #2563eb;
             font-weight: bold;
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Top Row
+        |--------------------------------------------------------------------------
+        */
 
         .top-row {
             display: flex;
@@ -259,6 +287,12 @@ try {
         .top-row h2 {
             margin: 0;
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Buttons
+        |--------------------------------------------------------------------------
+        */
 
         .btn {
             border: none;
@@ -288,6 +322,58 @@ try {
             background: #4b5563;
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Purchasing Navigation
+        |--------------------------------------------------------------------------
+        */
+
+        .purchasing-nav {
+            background: white;
+            border-radius: 10px;
+            padding: 15px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+        }
+
+        .purchasing-nav-title {
+            font-size: 14px;
+            font-weight: bold;
+            color: #374151;
+            margin-bottom: 12px;
+        }
+
+        .purchasing-nav-buttons {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .nav-btn {
+            display: inline-block;
+            padding: 10px 15px;
+            border-radius: 6px;
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 600;
+            background: #6b7280;
+            color: white;
+        }
+
+        .nav-btn:hover {
+            background: #4b5563;
+        }
+
+        .nav-btn.active {
+            background: #2563eb;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Summary
+        |--------------------------------------------------------------------------
+        */
+
         .summary-grid {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
@@ -312,6 +398,12 @@ try {
             font-size: 25px;
             font-weight: bold;
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Filters
+        |--------------------------------------------------------------------------
+        */
 
         .filters {
             background: white;
@@ -353,6 +445,12 @@ try {
             border-color: #2563eb;
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Table
+        |--------------------------------------------------------------------------
+        */
+
         .table-card {
             background: white;
             border-radius: 10px;
@@ -386,6 +484,12 @@ try {
         tr:hover td {
             background: #f9fafb;
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Status
+        |--------------------------------------------------------------------------
+        */
 
         .status {
             display: inline-block;
@@ -425,6 +529,12 @@ try {
             color: #991b1b;
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Messages
+        |--------------------------------------------------------------------------
+        */
+
         .empty {
             text-align: center;
             padding: 40px 20px;
@@ -452,6 +562,12 @@ try {
         .amount {
             text-align: right;
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Responsive
+        |--------------------------------------------------------------------------
+        */
 
         @media (max-width: 900px) {
 
@@ -489,6 +605,15 @@ try {
                 text-align: center;
             }
 
+            .purchasing-nav-buttons {
+                flex-direction: column;
+            }
+
+            .nav-btn {
+                width: 100%;
+                text-align: center;
+            }
+
         }
 
     </style>
@@ -499,7 +624,9 @@ try {
 
 <div class="header">
 
-    <h1>Purchase Orders</h1>
+    <h1>
+        Purchase Orders
+    </h1>
 
     <p>
         Manage supplier purchase orders
@@ -507,7 +634,10 @@ try {
 
 </div>
 
+
 <div class="container">
+
+    <!-- Back to Stock Management -->
 
     <a
         href="../stock/index.php"
@@ -515,6 +645,9 @@ try {
     >
         ← Back to Stock Management
     </a>
+
+
+    <!-- Messages -->
 
     <?php if ($message !== ""): ?>
 
@@ -524,6 +657,7 @@ try {
 
     <?php endif; ?>
 
+
     <?php if ($error !== ""): ?>
 
         <div class="error">
@@ -532,11 +666,15 @@ try {
 
     <?php endif; ?>
 
+
+    <!-- Page Heading -->
+
     <div class="top-row">
 
         <h2>
             Purchase Orders
         </h2>
+
 
         <?php if ($isAdmin): ?>
 
@@ -550,6 +688,63 @@ try {
         <?php endif; ?>
 
     </div>
+
+
+    <!-- Purchasing Navigation -->
+
+    <div class="purchasing-nav">
+
+        <div class="purchasing-nav-title">
+            Purchasing
+        </div>
+
+        <div class="purchasing-nav-buttons">
+
+            <a
+                href="purchase_orders.php"
+                class="nav-btn active"
+            >
+                📋 Purchase Orders
+            </a>
+
+
+            <a
+                href="goods_received.php"
+                class="nav-btn"
+            >
+                📦 Goods Received
+            </a>
+
+
+            <a
+                href="purchase_invoices.php"
+                class="nav-btn"
+            >
+                🧾 Purchase Invoices
+            </a>
+
+
+            <a
+                href="purchase_returns.php"
+                class="nav-btn"
+            >
+                ↩️ Purchase Returns
+            </a>
+
+
+            <!-- NEW: Purchase Audit Trail -->
+
+            <a
+                href="purchase_audit_log.php"
+                class="nav-btn"
+            >
+                📝 Purchase Audit Trail
+            </a>
+
+        </div>
+
+    </div>
+
 
     <!-- Summary -->
 
@@ -567,6 +762,7 @@ try {
 
         </div>
 
+
         <div class="summary-card">
 
             <div class="summary-label">
@@ -578,6 +774,7 @@ try {
             </div>
 
         </div>
+
 
         <div class="summary-card">
 
@@ -591,6 +788,7 @@ try {
 
         </div>
 
+
         <div class="summary-card">
 
             <div class="summary-label">
@@ -602,6 +800,7 @@ try {
             </div>
 
         </div>
+
 
         <div class="summary-card">
 
@@ -615,6 +814,7 @@ try {
 
         </div>
 
+
         <div class="summary-card">
 
             <div class="summary-label">
@@ -626,6 +826,7 @@ try {
             </div>
 
         </div>
+
 
         <div class="summary-card">
 
@@ -640,6 +841,7 @@ try {
         </div>
 
     </div>
+
 
     <!-- Filters -->
 
@@ -666,6 +868,7 @@ try {
 
             </div>
 
+
             <div class="form-group">
 
                 <label for="status">
@@ -687,7 +890,9 @@ try {
                             value="<?= htmlspecialchars($status_option) ?>"
                             <?= $status === $status_option ? "selected" : "" ?>
                         >
-                            <?= htmlspecialchars(str_replace("_", " ", $status_option)) ?>
+                            <?= htmlspecialchars(
+                                str_replace("_", " ", $status_option)
+                            ) ?>
                         </option>
 
                     <?php endforeach; ?>
@@ -696,12 +901,14 @@ try {
 
             </div>
 
+
             <button
                 type="submit"
                 class="btn btn-primary"
             >
                 Search
             </button>
+
 
             <a
                 href="purchase_orders.php"
@@ -713,6 +920,7 @@ try {
         </form>
 
     </div>
+
 
     <!-- Purchase Order Table -->
 
@@ -776,6 +984,7 @@ try {
 
                 </thead>
 
+
                 <tbody>
 
                 <?php foreach ($purchase_orders as $po): ?>
@@ -812,29 +1021,47 @@ try {
                     <tr>
 
                         <td>
+
                             <strong>
-                                <?= htmlspecialchars($po["po_number"]) ?>
+                                <?= htmlspecialchars(
+                                    $po["po_number"]
+                                ) ?>
                             </strong>
+
                         </td>
 
-                        <td>
-                            <?= htmlspecialchars($po["supplier_name"]) ?>
-                        </td>
 
                         <td>
-                            <?= htmlspecialchars($po["order_date"]) ?>
+                            <?= htmlspecialchars(
+                                $po["supplier_name"]
+                            ) ?>
                         </td>
 
+
                         <td>
+                            <?= htmlspecialchars(
+                                $po["order_date"]
+                            ) ?>
+                        </td>
+
+
+                        <td>
+
                             <?= $po["expected_date"]
-                                ? htmlspecialchars($po["expected_date"])
+                                ? htmlspecialchars(
+                                    $po["expected_date"]
+                                )
                                 : "—"
                             ?>
+
                         </td>
+
 
                         <td class="amount">
 
-                            <?= htmlspecialchars($po["currency"]) ?>
+                            <?= htmlspecialchars(
+                                $po["currency"]
+                            ) ?>
 
                             <?= number_format(
                                 (float)$po["total_amount"],
@@ -843,11 +1070,13 @@ try {
 
                         </td>
 
+
                         <td>
 
                             <span
                                 class="status <?= $status_class ?>"
                             >
+
                                 <?= htmlspecialchars(
                                     str_replace(
                                         "_",
@@ -855,15 +1084,20 @@ try {
                                         $po["status"]
                                     )
                                 ) ?>
+
                             </span>
 
                         </td>
 
+
                         <td>
+
                             <?= htmlspecialchars(
                                 $po["created_by_name"]
                             ) ?>
+
                         </td>
+
 
                         <td>
 

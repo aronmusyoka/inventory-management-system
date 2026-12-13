@@ -1,4 +1,3 @@
-```php
 <?php
 
 require_once "../auth/check_auth.php";
@@ -21,6 +20,7 @@ $error = "";
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     $product_id  = (int)($_POST["product_id"] ?? 0);
+    $unit_id      = (int)($_POST["unit_id"] ?? 0);
     $batch_number = trim($_POST["batch_number"] ?? "");
     $expiry_date = trim($_POST["expiry_date"] ?? "");
     $quantity    = (float)($_POST["quantity"] ?? 0);
@@ -36,6 +36,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     if ($product_id <= 0) {
 
         $error = "Please select a product.";
+
+    } elseif ($unit_id <= 0) {
+
+        $error = "Please select a purchase unit.";
 
     } elseif ($batch_number === "") {
 
@@ -122,8 +126,63 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 );
             }
 
+            /*
+            |--------------------------------------------------------------------------
+            | Validate Purchase Unit
+            |--------------------------------------------------------------------------
+            | The selected unit must belong to this product and be an active
+            | purchase unit. Stock is always stored in the product's base unit.
+            |--------------------------------------------------------------------------
+            */
+            $unit_stmt = $pdo->prepare(
+                "SELECT
+                    id,
+                    unit_name,
+                    unit_label,
+                    conversion_factor,
+                    is_base_unit
+                 FROM product_units
+                 WHERE id = :unit_id
+                   AND product_id = :product_id
+                   AND is_purchase_unit = 1
+                   AND status = 'active'
+                 LIMIT 1
+                 FOR UPDATE"
+            );
+
+            $unit_stmt->execute([
+                ":unit_id"    => $unit_id,
+                ":product_id" => $product_id
+            ]);
+
+            $selected_unit = $unit_stmt->fetch();
+
+            if (!$selected_unit) {
+                throw new Exception(
+                    "The selected purchase unit is not valid for this product."
+                );
+            }
+
+            $conversion_factor = (float)$selected_unit["conversion_factor"];
+
+            if ($conversion_factor <= 0) {
+                throw new Exception(
+                    "The selected unit has an invalid conversion factor."
+                );
+            }
+
+            $unit_name = $selected_unit["unit_name"];
+            $unit_label = $selected_unit["unit_label"] ?: $unit_name;
+
+            /*
+            |--------------------------------------------------------------------------
+            | Convert Received Quantity To Base Unit
+            |--------------------------------------------------------------------------
+            */
+            $base_quantity = $quantity * $conversion_factor;
+
             $stock_before = (float)$product["current_stock"];
-            $stock_after  = $stock_before + $quantity;
+            $stock_after  = $stock_before + $base_quantity;
 
             /*
             |--------------------------------------------------------------------------
@@ -223,7 +282,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $batch_before = (float)$batch["quantity"];
 
                 $batch_after =
-                    $batch_before + $quantity;
+                    $batch_before + $base_quantity;
 
                 /*
                 |--------------------------------------------------------------------------
@@ -311,7 +370,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         $expiry_date !== ""
                             ? $expiry_date
                             : null,
-                    ":quantity"     => $quantity,
+                    ":quantity"     => $base_quantity,
                     ":notes"        =>
                         $notes !== ""
                             ? $notes
@@ -375,7 +434,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             $insert_movement->execute([
                 ":product_id"   => $product_id,
                 ":batch_id"     => $batch_id,
-                ":quantity"     => $quantity,
+                ":quantity"     => $base_quantity,
                 ":stock_before" => $stock_before,
                 ":stock_after"  => $stock_after,
                 ":reason"       =>
@@ -383,9 +442,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         ? $reason
                         : null,
                 ":notes"        =>
-                    $notes !== ""
-                        ? $notes
-                        : null,
+                    "Received " . rtrim(rtrim(number_format($quantity, 4, ".", ""), "0"), ".") .
+                    " " . $unit_label .
+                    " (base quantity: " .
+                    rtrim(rtrim(number_format($base_quantity, 4, ".", ""), "0"), ".") .
+                    " " . $product["unit"] . ")" .
+                    ($notes !== "" ? " — " . $notes : ""),
                 ":created_by"   => $_SESSION["user_id"]
             ]);
 
@@ -435,6 +497,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 htmlspecialchars(
                     $product["product_name"]
                 ) .
+                " — Received: " .
+                number_format($quantity, 2) . " " .
+                htmlspecialchars($unit_label) .
+                " = " .
+                number_format($base_quantity, 2) . " " .
+                htmlspecialchars($product["unit"]) .
                 " — Batch: " .
                 htmlspecialchars(
                     $batch_number
@@ -484,6 +552,43 @@ $stmt = $pdo->query(
 );
 
 $products = $stmt->fetchAll();
+
+/*
+|--------------------------------------------------------------------------
+| Get Active Purchase Units
+|--------------------------------------------------------------------------
+*/
+$unit_stmt = $pdo->query(
+    "SELECT
+        id,
+        product_id,
+        unit_name,
+        unit_label,
+        conversion_factor
+     FROM product_units
+     WHERE status = 'active'
+       AND is_purchase_unit = 1
+     ORDER BY product_id ASC, is_base_unit DESC, unit_name ASC"
+);
+
+$purchase_units = $unit_stmt->fetchAll();
+
+$units_by_product = [];
+
+foreach ($purchase_units as $u) {
+    $pid = (int)$u["product_id"];
+
+    if (!isset($units_by_product[$pid])) {
+        $units_by_product[$pid] = [];
+    }
+
+    $units_by_product[$pid][] = [
+        "id" => (int)$u["id"],
+        "unit_name" => $u["unit_name"],
+        "unit_label" => $u["unit_label"] ?: $u["unit_name"],
+        "conversion_factor" => (float)$u["conversion_factor"]
+    ];
+}
 
 ?>
 
@@ -781,6 +886,42 @@ $products = $stmt->fetchAll();
 
             </div>
 
+            <!-- Purchase Unit -->
+
+            <div class="form-group">
+
+                <label for="unit_id">
+                    Purchase Unit
+                </label>
+
+                <select
+                    name="unit_id"
+                    id="unit_id"
+                    required
+                    onchange="updateUnitInfo()"
+                    disabled
+                >
+                    <option value="">
+                        -- Select Product First --
+                    </option>
+                </select>
+
+                <small class="help-text">
+                    Select the unit in which the goods were received. The system will convert it to the product's base unit automatically.
+                </small>
+
+            </div>
+
+            <div
+                id="unitInfo"
+                class="stock-info"
+                style="display:none;"
+            >
+                1 selected unit =
+                <strong id="conversionFactor">1.0000</strong>
+                <span id="conversionBaseUnit"></span>
+            </div>
+
             <!-- Batch Number -->
 
             <div class="form-group">
@@ -987,6 +1128,19 @@ $products = $stmt->fetchAll();
 
 <script>
 
+const unitsByProduct = <?php
+    echo json_encode(
+        $units_by_product,
+        JSON_UNESCAPED_UNICODE |
+        JSON_UNESCAPED_SLASHES |
+        JSON_NUMERIC_CHECK
+    );
+?>;
+
+let selectedConversionFactor = 1;
+let selectedUnitLabel = "";
+let selectedBaseUnit = "";
+
 function updateStockInfo() {
 
     const select =
@@ -1004,9 +1158,23 @@ function updateStockInfo() {
     const currentUnit =
         document.getElementById("currentUnit");
 
+    const unitSelect =
+        document.getElementById("unit_id");
+
     if (!select.value) {
 
         stockInfo.style.display = "none";
+
+        unitSelect.innerHTML =
+            '<option value="">-- Select Product First --</option>';
+
+        unitSelect.disabled = true;
+
+        selectedConversionFactor = 1;
+        selectedUnitLabel = "";
+        selectedBaseUnit = "";
+
+        document.getElementById("unitInfo").style.display = "none";
 
         updatePreview();
 
@@ -1030,9 +1198,124 @@ function updateStockInfo() {
     stockInfo.style.display =
         "block";
 
+    populatePurchaseUnits(parseInt(select.value, 10));
+
     updatePreview();
 }
 
+function populatePurchaseUnits(productId) {
+
+    const unitSelect =
+        document.getElementById("unit_id");
+
+    const units =
+        unitsByProduct[productId] || [];
+
+    unitSelect.innerHTML = "";
+
+    if (units.length === 0) {
+
+        unitSelect.innerHTML =
+            '<option value="">No purchase units configured</option>';
+
+        unitSelect.disabled = true;
+
+        selectedConversionFactor = 1;
+        selectedUnitLabel = "";
+        selectedBaseUnit = "";
+
+        document.getElementById("unitInfo").style.display = "none";
+
+        return;
+    }
+
+    units.forEach(function(unit) {
+
+        const option =
+            document.createElement("option");
+
+        option.value = unit.id;
+
+        option.textContent =
+            unit.unit_label +
+            " — 1 = " +
+            Number(unit.conversion_factor).toFixed(4) +
+            " base unit";
+
+        option.dataset.factor =
+            unit.conversion_factor;
+
+        option.dataset.label =
+            unit.unit_label;
+
+        unitSelect.appendChild(option);
+    });
+
+    unitSelect.disabled = false;
+
+    unitSelect.selectedIndex = 0;
+
+    updateUnitInfo();
+}
+
+function updateUnitInfo() {
+
+    const unitSelect =
+        document.getElementById("unit_id");
+
+    const selected =
+        unitSelect.options[unitSelect.selectedIndex];
+
+    const unitInfo =
+        document.getElementById("unitInfo");
+
+    const factorElement =
+        document.getElementById("conversionFactor");
+
+    const baseUnitElement =
+        document.getElementById("conversionBaseUnit");
+
+    if (!selected || !selected.value) {
+
+        unitInfo.style.display = "none";
+
+        selectedConversionFactor = 1;
+        selectedUnitLabel = "";
+        selectedBaseUnit = "";
+
+        updatePreview();
+
+        return;
+    }
+
+    selectedConversionFactor =
+        parseFloat(selected.dataset.factor || 1);
+
+    selectedUnitLabel =
+        selected.dataset.label || "";
+
+    const productSelect =
+        document.getElementById("product_id");
+
+    const productOption =
+        productSelect.options[
+            productSelect.selectedIndex
+        ];
+
+    selectedBaseUnit =
+        productOption.dataset.unit || "Piece";
+
+    factorElement.textContent =
+        selectedConversionFactor.toFixed(4);
+
+    baseUnitElement.textContent =
+        selectedBaseUnit;
+
+    unitInfo.style.display =
+        "block";
+
+    updatePreview();
+}
 
 function updatePreview() {
 
@@ -1068,8 +1351,16 @@ function updatePreview() {
             quantityInput.value || 0
         );
 
+    const factor =
+        selectedConversionFactor > 0
+            ? selectedConversionFactor
+            : 1;
+
+    const baseQuantity =
+        quantity * factor;
+
     const after =
-        stock + quantity;
+        stock + baseQuantity;
 
     document.getElementById(
         "previewBefore"
@@ -1079,12 +1370,55 @@ function updatePreview() {
     document.getElementById(
         "previewQuantity"
     ).textContent =
-        quantity.toFixed(2);
+        quantity.toFixed(2) +
+        (selectedUnitLabel
+            ? " " + selectedUnitLabel
+            : "");
 
     document.getElementById(
         "previewAfter"
     ).textContent =
         after.toFixed(2);
+
+    const previewRows =
+        document.querySelectorAll(
+            "#preview .preview-row"
+        );
+
+    if (previewRows.length >= 3) {
+
+        previewRows[2].querySelector("span").textContent =
+            "Stock After (Base Unit):";
+
+        previewRows[0].querySelector("span").textContent =
+            "Stock Before (Base Unit):";
+    }
+
+    let conversionRow =
+        document.getElementById("conversionPreviewRow");
+
+    if (!conversionRow) {
+
+        conversionRow =
+            document.createElement("div");
+
+        conversionRow.id =
+            "conversionPreviewRow";
+
+        conversionRow.className =
+            "preview-row";
+
+        preview.appendChild(conversionRow);
+    }
+
+    conversionRow.innerHTML =
+        "<span>Converted Quantity:</span>" +
+        "<strong>" +
+        baseQuantity.toFixed(2) +
+        (selectedBaseUnit
+            ? " " + selectedBaseUnit
+            : "") +
+        "</strong>";
 
     preview.style.display =
         "block";
@@ -1095,4 +1429,3 @@ function updatePreview() {
 </body>
 
 </html>
-```

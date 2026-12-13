@@ -1,4 +1,4 @@
-```php
+
 <?php
 
 require_once "../auth/check_auth.php";
@@ -1431,4 +1431,4 @@ function movementClass($type)
 </body>
 
 </html>
-```
+

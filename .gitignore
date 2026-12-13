@@ -21,3 +21,23 @@ desktop.ini
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+# Product images and uploaded files
+products/uploads/
+
+# Database files and backups
+*.sql
+*.sql.gz
+*.sqlite
+*.db
+*.dump
+
+# Backup and temporary archives
+*.zip
+*.7z
+*.rar
+
+# Private configuration
+config/daraja.php
+config/secrets.php
+# Local password generator containing credentials
+generate_password.php

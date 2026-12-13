@@ -18,7 +18,7 @@ require_once "../config/database.php";
 */
 
 $stmt = $pdo->query("
-    SELECT
+      SELECT
         id,
         product_name,
         sku,
@@ -27,14 +27,24 @@ $stmt = $pdo->query("
         unit
     FROM products
     WHERE status = 'active'
-    AND (
-        current_stock <= minimum_stock
-    )
+      AND current_stock <= CASE
+          WHEN minimum_stock > 0 THEN minimum_stock
+          ELSE COALESCE(
+              (
+                  SELECT low_stock_threshold
+                  FROM system_settings
+                  ORDER BY id ASC
+                  LIMIT 1
+              ),
+              5
+          )
+      END
     ORDER BY
         current_stock ASC,
         product_name ASC
 ");
 
+    
 $products = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 
@@ -44,21 +54,28 @@ $products = $stmt->fetchAll(PDO::FETCH_ASSOC);
 |--------------------------------------------------------------------------
 */
 
+
 $outOfStock = [];
 $lowStock = [];
 
+// Read the saved low-stock alert preference.
+$stmtSettings = $pdo->query("
+    SELECT low_stock_alerts
+    FROM system_settings
+    ORDER BY id ASC
+    LIMIT 1
+");
+
+$lowStockAlertsEnabled = (int)$stmtSettings->fetchColumn() === 1;
+
 foreach ($products as $product) {
-
-    if ((int)$product["current_stock"] <= 0) {
-
+    if ((float)$product["current_stock"] <= 0) {
+        // Always show products that are out of stock.
         $outOfStock[] = $product;
-
-    } else {
-
+    } elseif ($lowStockAlertsEnabled) {
+        // Show low-stock warnings only when enabled.
         $lowStock[] = $product;
-
     }
-
 }
 
 

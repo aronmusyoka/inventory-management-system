@@ -82,6 +82,42 @@ try {
 
 /*
 |--------------------------------------------------------------------------
+| Load Purchase Units
+|--------------------------------------------------------------------------
+|
+| Only active units configured as purchase units are loaded.
+|
+*/
+
+try {
+
+    $unit_stmt = $pdo->query("
+        SELECT
+            id,
+            product_id,
+            unit_name,
+            unit_label,
+            conversion_factor,
+            purchase_price
+        FROM product_units
+        WHERE status = 'active'
+          AND is_purchase_unit = 1
+        ORDER BY
+            product_id ASC,
+            conversion_factor ASC,
+            unit_name ASC
+    ");
+
+    $purchase_units = $unit_stmt->fetchAll(PDO::FETCH_ASSOC);
+
+} catch (Exception $e) {
+
+    $purchase_units = [];
+    $error = "Unable to load product purchase units.";
+}
+
+/*
+|--------------------------------------------------------------------------
 | Generate PO Number
 |--------------------------------------------------------------------------
 */
@@ -109,6 +145,7 @@ function generatePONumber(PDO $pdo): string
     if ($last) {
 
         $parts = explode("-", $last);
+
         $last_number = (int)end($parts);
 
         $next_number = $last_number + 1;
@@ -143,11 +180,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         )
     ) {
 
-        $error = "Invalid security token. Please refresh the page and try again.";
+        $error =
+            "Invalid security token. Please refresh the page and try again.";
 
     } else {
 
-        $supplier_id = (int)($_POST["supplier_id"] ?? 0);
+        $supplier_id = (int)(
+            $_POST["supplier_id"] ?? 0
+        );
 
         $order_date = trim(
             $_POST["order_date"] ?? ""
@@ -182,10 +222,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         );
 
         $product_ids = $_POST["product_id"] ?? [];
+
+        $unit_ids = $_POST["unit_id"] ?? [];
+
         $quantities = $_POST["quantity"] ?? [];
+
         $unit_prices = $_POST["unit_price"] ?? [];
-        $discount_percentages = $_POST["discount_percent"] ?? [];
-        $tax_percentages = $_POST["tax_percent"] ?? [];
+
+        $discount_percentages =
+            $_POST["discount_percent"] ?? [];
+
+        $tax_percentages =
+            $_POST["tax_percent"] ?? [];
 
         /*
         |--------------------------------------------------------------------------
@@ -201,9 +249,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             $error = "Please enter the order date.";
 
-        } elseif (!is_array($product_ids) || count($product_ids) === 0) {
+        } elseif (
+            !is_array($product_ids) ||
+            count($product_ids) === 0
+        ) {
 
             $error = "Please add at least one product.";
+
+        } elseif (!is_array($unit_ids)) {
+
+            $error = "Invalid purchase units.";
 
         } elseif (!is_array($quantities)) {
 
@@ -231,17 +286,19 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 ":id" => $supplier_id
             ]);
 
-            $supplier = $supplier_check->fetch(PDO::FETCH_ASSOC);
+            $supplier =
+                $supplier_check->fetch(PDO::FETCH_ASSOC);
 
             if (!$supplier) {
 
-                $error = "Selected supplier does not exist or is inactive.";
+                $error =
+                    "Selected supplier does not exist or is inactive.";
             }
         }
 
         /*
         |--------------------------------------------------------------------------
-        | Validate Products
+        | Validate Products and Units
         |--------------------------------------------------------------------------
         */
 
@@ -261,32 +318,65 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 LIMIT 1
             ");
 
+            /*
+            |--------------------------------------------------------------------------
+            | Validate Unit
+            |--------------------------------------------------------------------------
+            */
+
+            $unit_check = $pdo->prepare("
+                SELECT
+                    id,
+                    product_id,
+                    unit_name,
+                    unit_label,
+                    conversion_factor,
+                    purchase_price
+                FROM product_units
+                WHERE id = :unit_id
+                  AND product_id = :product_id
+                  AND status = 'active'
+                  AND is_purchase_unit = 1
+                LIMIT 1
+            ");
+
             foreach ($product_ids as $index => $product_id_raw) {
 
-                $product_id = (int)$product_id_raw;
+                $product_id =
+                    (int)$product_id_raw;
 
-                $quantity = (float)(
-                    $quantities[$index] ?? 0
-                );
+                $unit_id =
+                    (int)($unit_ids[$index] ?? 0);
 
-                $unit_price = (float)(
-                    $unit_prices[$index] ?? 0
-                );
+                $quantity =
+                    (float)(
+                        $quantities[$index] ?? 0
+                    );
 
-                $discount_percent = (float)(
-                    $discount_percentages[$index] ?? 0
-                );
+                $unit_price =
+                    (float)(
+                        $unit_prices[$index] ?? 0
+                    );
 
-                $tax_percent = (float)(
-                    $tax_percentages[$index] ?? 0
-                );
+                $discount_percent =
+                    (float)(
+                        $discount_percentages[$index] ?? 0
+                    );
+
+                $tax_percent =
+                    (float)(
+                        $tax_percentages[$index] ?? 0
+                    );
 
                 /*
-                | Skip completely empty rows
+                |--------------------------------------------------------------------------
+                | Skip Completely Empty Rows
+                |--------------------------------------------------------------------------
                 */
 
                 if (
                     $product_id === 0 &&
+                    $unit_id === 0 &&
                     $quantity == 0 &&
                     $unit_price == 0
                 ) {
@@ -295,19 +385,33 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                 if ($product_id <= 0) {
 
-                    $error = "Please select a valid product.";
+                    $error =
+                        "Please select a valid product.";
+
+                    break;
+                }
+
+                if ($unit_id <= 0) {
+
+                    $error =
+                        "Please select a purchase unit for every product.";
+
                     break;
                 }
 
                 if ($quantity <= 0) {
 
-                    $error = "Product quantity must be greater than zero.";
+                    $error =
+                        "Product quantity must be greater than zero.";
+
                     break;
                 }
 
                 if ($unit_price < 0) {
 
-                    $error = "Unit price cannot be negative.";
+                    $error =
+                        "Unit price cannot be negative.";
+
                     break;
                 }
 
@@ -316,7 +420,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $discount_percent > 100
                 ) {
 
-                    $error = "Discount percentage must be between 0 and 100.";
+                    $error =
+                        "Discount percentage must be between 0 and 100.";
+
                     break;
                 }
 
@@ -325,23 +431,91 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $tax_percent > 100
                 ) {
 
-                    $error = "Tax percentage must be between 0 and 100.";
+                    $error =
+                        "Tax percentage must be between 0 and 100.";
+
                     break;
                 }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Load Product
+                |--------------------------------------------------------------------------
+                */
 
                 $product_check->execute([
                     ":id" => $product_id
                 ]);
 
-                $product = $product_check->fetch(
-                    PDO::FETCH_ASSOC
-                );
+                $product =
+                    $product_check->fetch(
+                        PDO::FETCH_ASSOC
+                    );
 
                 if (!$product) {
 
-                    $error = "One of the selected products does not exist or is inactive.";
+                    $error =
+                        "One of the selected products does not exist or is inactive.";
+
                     break;
                 }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Load and Validate Purchase Unit
+                |--------------------------------------------------------------------------
+                */
+
+                $unit_check->execute([
+                    ":unit_id" => $unit_id,
+                    ":product_id" => $product_id
+                ]);
+
+                $purchase_unit =
+                    $unit_check->fetch(
+                        PDO::FETCH_ASSOC
+                    );
+
+                if (!$purchase_unit) {
+
+                    $error =
+                        "The selected purchase unit is invalid or is not configured for this product.";
+
+                    break;
+                }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Conversion Factor
+                |--------------------------------------------------------------------------
+                */
+
+                $conversion_factor =
+                    (float)$purchase_unit["conversion_factor"];
+
+                if ($conversion_factor <= 0) {
+
+                    $error =
+                        "Invalid conversion factor for " .
+                        $purchase_unit["unit_name"] .
+                        ".";
+
+                    break;
+                }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Calculate Base Quantity
+                |--------------------------------------------------------------------------
+                |
+                | Example:
+                |
+                | 2 Crates × 24 Bottles = 48 Bottles
+                |
+                */
+
+                $ordered_base_quantity =
+                    $quantity * $conversion_factor;
 
                 /*
                 |--------------------------------------------------------------------------
@@ -349,31 +523,74 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 |--------------------------------------------------------------------------
                 */
 
-                $gross = $quantity * $unit_price;
+                $gross =
+                    $quantity * $unit_price;
 
                 $discount_amount =
-                    $gross * ($discount_percent / 100);
+                    $gross *
+                    ($discount_percent / 100);
 
                 $line_subtotal =
-                    $gross - $discount_amount;
+                    $gross -
+                    $discount_amount;
 
                 $tax_amount =
-                    $line_subtotal * ($tax_percent / 100);
+                    $line_subtotal *
+                    ($tax_percent / 100);
 
                 $line_total =
-                    $line_subtotal + $tax_amount;
+                    $line_subtotal +
+                    $tax_amount;
+
+                /*
+                |--------------------------------------------------------------------------
+                | Save Item Data
+                |--------------------------------------------------------------------------
+                */
 
                 $items[] = [
-                    "product_id" => $product_id,
-                    "description" => $product["product_name"],
-                    "ordered_quantity" => $quantity,
-                    "unit_price" => $unit_price,
-                    "discount_percent" => $discount_percent,
-                    "discount_amount" => $discount_amount,
-                    "tax_percent" => $tax_percent,
-                    "tax_amount" => $tax_amount,
-                    "line_subtotal" => $line_subtotal,
-                    "line_total" => $line_total
+
+                    "product_id" =>
+                        $product_id,
+
+                    "unit_id" =>
+                        $unit_id,
+
+                    "unit_name" =>
+                        $purchase_unit["unit_name"],
+
+                    "conversion_factor" =>
+                        $conversion_factor,
+
+                    "description" =>
+                        $product["product_name"],
+
+                    "ordered_quantity" =>
+                        $quantity,
+
+                    "ordered_base_quantity" =>
+                        $ordered_base_quantity,
+
+                    "unit_price" =>
+                        $unit_price,
+
+                    "discount_percent" =>
+                        $discount_percent,
+
+                    "discount_amount" =>
+                        $discount_amount,
+
+                    "tax_percent" =>
+                        $tax_percent,
+
+                    "tax_amount" =>
+                        $tax_amount,
+
+                    "line_subtotal" =>
+                        $line_subtotal,
+
+                    "line_total" =>
+                        $line_total
                 ];
             }
 
@@ -382,7 +599,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 count($items) === 0
             ) {
 
-                $error = "Please add at least one valid product.";
+                $error =
+                    "Please add at least one valid product.";
             }
         }
 
@@ -398,7 +616,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                 $pdo->beginTransaction();
 
-                $po_number = generatePONumber($pdo);
+                $po_number =
+                    generatePONumber($pdo);
 
                 /*
                 |--------------------------------------------------------------------------
@@ -407,8 +626,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 */
 
                 $subtotal = 0;
+
                 $discount_amount = 0;
+
                 $tax_amount = 0;
+
                 $total_amount = 0;
 
                 foreach ($items as $item) {
@@ -477,38 +699,61 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 ");
 
                 $po_stmt->execute([
-                    ":po_number" => $po_number,
-                    ":supplier_id" => $supplier_id,
-                    ":order_date" => $order_date,
+
+                    ":po_number" =>
+                        $po_number,
+
+                    ":supplier_id" =>
+                        $supplier_id,
+
+                    ":order_date" =>
+                        $order_date,
+
                     ":expected_date" =>
                         $expected_date !== ""
                             ? $expected_date
                             : null,
-                    ":currency" => $currency,
+
+                    ":currency" =>
+                        $currency,
+
                     ":payment_terms" =>
                         $payment_terms !== ""
                             ? $payment_terms
                             : null,
+
                     ":delivery_address" =>
                         $delivery_address !== ""
                             ? $delivery_address
                             : null,
+
                     ":shipping_method" =>
                         $shipping_method !== ""
                             ? $shipping_method
                             : null,
+
                     ":reference_number" =>
                         $reference_number !== ""
                             ? $reference_number
                             : null,
-                    ":subtotal" => $subtotal,
-                    ":discount_amount" => $discount_amount,
-                    ":tax_amount" => $tax_amount,
-                    ":total_amount" => $total_amount,
+
+                    ":subtotal" =>
+                        $subtotal,
+
+                    ":discount_amount" =>
+                        $discount_amount,
+
+                    ":tax_amount" =>
+                        $tax_amount,
+
+                    ":total_amount" =>
+                        $total_amount,
+
                     ":notes" =>
                         $notes !== ""
                             ? $notes
                             : null,
+
                     ":created_by" =>
                         (int)$_SESSION["user_id"]
                 ]);
@@ -518,7 +763,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                 /*
                 |--------------------------------------------------------------------------
-                | Insert Items
+                | Insert Purchase Order Items
                 |--------------------------------------------------------------------------
                 */
 
@@ -526,8 +771,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     INSERT INTO purchase_order_items (
                         purchase_order_id,
                         product_id,
+                        unit_id,
+                        unit_name,
+                        conversion_factor,
                         description,
                         ordered_quantity,
+                        ordered_base_quantity,
                         received_quantity,
                         outstanding_quantity,
                         unit_price,
@@ -541,8 +790,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     VALUES (
                         :purchase_order_id,
                         :product_id,
+                        :unit_id,
+                        :unit_name,
+                        :conversion_factor,
                         :description,
                         :ordered_quantity,
+                        :ordered_base_quantity,
                         0,
                         :outstanding_quantity,
                         :unit_price,
@@ -558,17 +811,30 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 foreach ($items as $item) {
 
                     $item_stmt->execute([
+
                         ":purchase_order_id" =>
                             $purchase_order_id,
 
                         ":product_id" =>
                             $item["product_id"],
 
+                        ":unit_id" =>
+                            $item["unit_id"],
+
+                        ":unit_name" =>
+                            $item["unit_name"],
+
+                        ":conversion_factor" =>
+                            $item["conversion_factor"],
+
                         ":description" =>
                             $item["description"],
 
                         ":ordered_quantity" =>
                             $item["ordered_quantity"],
+
+                        ":ordered_base_quantity" =>
+                            $item["ordered_base_quantity"],
 
                         ":outstanding_quantity" =>
                             $item["ordered_quantity"],
@@ -623,18 +889,67 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     )
                 ");
 
+                $audit_items = [];
+
+                foreach ($items as $item) {
+
+                    $audit_items[] = [
+
+                        "product_id" =>
+                            $item["product_id"],
+
+                        "unit_id" =>
+                            $item["unit_id"],
+
+                        "unit_name" =>
+                            $item["unit_name"],
+
+                        "quantity" =>
+                            $item["ordered_quantity"],
+
+                        "conversion_factor" =>
+                            $item["conversion_factor"],
+
+                        "base_quantity" =>
+                            $item["ordered_base_quantity"],
+
+                        "unit_price" =>
+                            $item["unit_price"],
+
+                        "line_total" =>
+                            $item["line_total"]
+                    ];
+                }
+
                 $audit_data = [
-                    "po_number" => $po_number,
-                    "supplier_id" => $supplier_id,
-                    "status" => "DRAFT",
-                    "subtotal" => $subtotal,
-                    "discount_amount" => $discount_amount,
-                    "tax_amount" => $tax_amount,
-                    "total_amount" => $total_amount,
-                    "items" => count($items)
+
+                    "po_number" =>
+                        $po_number,
+
+                    "supplier_id" =>
+                        $supplier_id,
+
+                    "status" =>
+                        "DRAFT",
+
+                    "subtotal" =>
+                        $subtotal,
+
+                    "discount_amount" =>
+                        $discount_amount,
+
+                    "tax_amount" =>
+                        $tax_amount,
+
+                    "total_amount" =>
+                        $total_amount,
+
+                    "items" =>
+                        $audit_items
                 ];
 
                 $audit_stmt->execute([
+
                     ":entity_id" =>
                         $purchase_order_id,
 
@@ -650,6 +965,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     ":performed_by" =>
                         (int)$_SESSION["user_id"]
                 ]);
+
+                /*
+                |--------------------------------------------------------------------------
+                | Commit
+                |--------------------------------------------------------------------------
+                */
 
                 $pdo->commit();
 
@@ -668,6 +989,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             } catch (Exception $e) {
 
                 if ($pdo->inTransaction()) {
+
                     $pdo->rollBack();
                 }
 
@@ -686,6 +1008,43 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 */
 
 $today = date("Y-m-d");
+
+/*
+|--------------------------------------------------------------------------
+| Prepare Purchase Units for JavaScript
+|--------------------------------------------------------------------------
+*/
+
+$purchase_units_js = [];
+
+foreach ($purchase_units as $unit) {
+
+    $product_id =
+        (int)$unit["product_id"];
+
+    if (!isset($purchase_units_js[$product_id])) {
+
+        $purchase_units_js[$product_id] = [];
+    }
+
+    $purchase_units_js[$product_id][] = [
+
+        "id" =>
+            (int)$unit["id"],
+
+        "unit_name" =>
+            $unit["unit_name"],
+
+        "unit_label" =>
+            $unit["unit_label"] ?? "",
+
+        "conversion_factor" =>
+            (float)$unit["conversion_factor"],
+
+        "purchase_price" =>
+            (float)$unit["purchase_price"]
+    ];
+}
 
 ?>
 
@@ -735,7 +1094,7 @@ $today = date("Y-m-d");
         }
 
         .container {
-            max-width: 1200px;
+            max-width: 1250px;
             margin: 30px auto;
             padding: 0 20px;
         }
@@ -816,7 +1175,7 @@ $today = date("Y-m-d");
         .items-table {
             width: 100%;
             border-collapse: collapse;
-            min-width: 1050px;
+            min-width: 1250px;
         }
 
         .items-table th,
@@ -841,8 +1200,20 @@ $today = date("Y-m-d");
             min-width: 230px;
         }
 
+        .items-table .unit-select {
+            min-width: 180px;
+        }
+
         .line-total {
             font-weight: bold;
+            white-space: nowrap;
+        }
+
+        .base-preview {
+            display: block;
+            margin-top: 5px;
+            color: #6b7280;
+            font-size: 11px;
             white-space: nowrap;
         }
 
@@ -896,15 +1267,6 @@ $today = date("Y-m-d");
             font-weight: bold;
             padding-top: 15px;
             border-bottom: none;
-        }
-
-        .message {
-            background: #dcfce7;
-            color: #166534;
-            border: 1px solid #86efac;
-            padding: 12px 15px;
-            border-radius: 6px;
-            margin-bottom: 20px;
         }
 
         .error {
@@ -979,7 +1341,6 @@ $today = date("Y-m-d");
                 width: 100%;
                 text-align: center;
             }
-
         }
 
     </style>
@@ -1015,7 +1376,10 @@ $today = date("Y-m-d");
 
     <?php endif; ?>
 
-    <form method="POST" id="purchaseOrderForm">
+    <form
+        method="POST"
+        id="purchaseOrderForm"
+    >
 
         <input
             type="hidden"
@@ -1036,7 +1400,8 @@ $today = date("Y-m-d");
                 <div class="form-group">
 
                     <label for="supplier_id">
-                        Supplier <span class="required">*</span>
+                        Supplier
+                        <span class="required">*</span>
                     </label>
 
                     <select
@@ -1058,6 +1423,7 @@ $today = date("Y-m-d");
                                     ENT_QUOTES
                                 ) ?>"
                             >
+
                                 <?= htmlspecialchars(
                                     $supplier["supplier_name"]
                                 ) ?>
@@ -1113,7 +1479,8 @@ $today = date("Y-m-d");
                 <div class="form-group">
 
                     <label for="order_date">
-                        Order Date <span class="required">*</span>
+                        Order Date
+                        <span class="required">*</span>
                     </label>
 
                     <input
@@ -1233,6 +1600,10 @@ $today = date("Y-m-d");
                             </th>
 
                             <th>
+                                Purchase Unit
+                            </th>
+
+                            <th>
                                 Quantity
                             </th>
 
@@ -1281,6 +1652,7 @@ $today = date("Y-m-d");
                                         <option
                                             value="<?= (int)$product["id"] ?>"
                                         >
+
                                             <?= htmlspecialchars(
                                                 $product["product_name"]
                                             ) ?>
@@ -1299,6 +1671,27 @@ $today = date("Y-m-d");
                                     <?php endforeach; ?>
 
                                 </select>
+
+                            </td>
+
+                            <td>
+
+                                <select
+                                    name="unit_id[]"
+                                    class="unit-select"
+                                    required
+                                    disabled
+                                >
+
+                                    <option value="">
+                                        Select Product First
+                                    </option>
+
+                                </select>
+
+                                <span class="base-preview">
+                                    —
+                                </span>
 
                             </td>
 
@@ -1487,38 +1880,342 @@ $today = date("Y-m-d");
 
 /*
 |--------------------------------------------------------------------------
+| Purchase Units supplied by PHP
+|--------------------------------------------------------------------------
+*/
+
+const purchaseUnits =
+    <?= json_encode(
+        $purchase_units_js,
+        JSON_UNESCAPED_UNICODE |
+        JSON_UNESCAPED_SLASHES
+    ) ?>;
+
+
+/*
+|--------------------------------------------------------------------------
+| Populate Purchase Units
+|--------------------------------------------------------------------------
+*/
+
+function populateUnits(row) {
+
+    const productSelect =
+        row.querySelector(".product-select");
+
+    const unitSelect =
+        row.querySelector(".unit-select");
+
+    const unitPrice =
+        row.querySelector(".unit-price");
+
+    const basePreview =
+        row.querySelector(".base-preview");
+
+    const productId =
+        productSelect.value;
+
+    unitSelect.innerHTML = "";
+
+    unitPrice.value = "0";
+
+    basePreview.textContent = "—";
+
+    if (!productId) {
+
+        const option =
+            document.createElement("option");
+
+        option.value = "";
+
+        option.textContent =
+            "Select Product First";
+
+        unitSelect.appendChild(option);
+
+        unitSelect.disabled = true;
+
+        calculateTotals();
+
+        return;
+    }
+
+    const units =
+        purchaseUnits[productId] || [];
+
+    if (units.length === 0) {
+
+        const option =
+            document.createElement("option");
+
+        option.value = "";
+
+        option.textContent =
+            "No Purchase Unit Configured";
+
+        unitSelect.appendChild(option);
+
+        unitSelect.disabled = true;
+
+        calculateTotals();
+
+        return;
+    }
+
+    unitSelect.disabled = false;
+
+    units.forEach(function(unit) {
+
+        const option =
+            document.createElement("option");
+
+        option.value =
+            unit.id;
+
+        option.textContent =
+            unit.unit_label &&
+            unit.unit_label !== ""
+                ? unit.unit_name +
+                  " - " +
+                  unit.unit_label
+                : unit.unit_name;
+
+        option.dataset.conversion =
+            unit.conversion_factor;
+
+        option.dataset.purchasePrice =
+            unit.purchase_price;
+
+        unitSelect.appendChild(option);
+    });
+
+    /*
+    |--------------------------------------------------------------------------
+    | Prefer base unit if available
+    |--------------------------------------------------------------------------
+    */
+
+    let defaultUnit =
+        units.find(function(unit) {
+
+            return (
+                parseFloat(unit.conversion_factor) === 1
+            );
+
+        });
+
+    if (!defaultUnit) {
+
+        defaultUnit = units[0];
+    }
+
+    unitSelect.value =
+        defaultUnit.id;
+
+    unitPrice.value =
+        parseFloat(
+            defaultUnit.purchase_price
+        ).toFixed(2);
+
+    updateBasePreview(row);
+
+    calculateTotals();
+}
+
+
+/*
+|--------------------------------------------------------------------------
+| Unit Changed
+|--------------------------------------------------------------------------
+*/
+
+function unitChanged(row) {
+
+    const unitSelect =
+        row.querySelector(".unit-select");
+
+    const unitPrice =
+        row.querySelector(".unit-price");
+
+    const selectedOption =
+        unitSelect.options[
+            unitSelect.selectedIndex
+        ];
+
+    if (!selectedOption) {
+
+        return;
+    }
+
+    const purchasePrice =
+        parseFloat(
+            selectedOption.dataset.purchasePrice
+        ) || 0;
+
+    unitPrice.value =
+        purchasePrice.toFixed(2);
+
+    updateBasePreview(row);
+
+    calculateTotals();
+}
+
+
+/*
+|--------------------------------------------------------------------------
+| Base Quantity Preview
+|--------------------------------------------------------------------------
+*/
+
+function updateBasePreview(row) {
+
+    const unitSelect =
+        row.querySelector(".unit-select");
+
+    const quantityInput =
+        row.querySelector(".quantity");
+
+    const preview =
+        row.querySelector(".base-preview");
+
+    const selectedOption =
+        unitSelect.options[
+            unitSelect.selectedIndex
+        ];
+
+    if (
+        !selectedOption ||
+        !selectedOption.value
+    ) {
+
+        preview.textContent = "—";
+
+        return;
+    }
+
+    const quantity =
+        parseFloat(
+            quantityInput.value
+        ) || 0;
+
+    const conversion =
+        parseFloat(
+            selectedOption.dataset.conversion
+        ) || 0;
+
+    if (conversion <= 0) {
+
+        preview.textContent = "—";
+
+        return;
+    }
+
+    const baseQuantity =
+        quantity * conversion;
+
+    const unitText =
+        selectedOption.textContent
+            .split(" - ")[0];
+
+    /*
+    |--------------------------------------------------------------------------
+    | Try to identify base unit from conversion = 1
+    |--------------------------------------------------------------------------
+    */
+
+    const productId =
+        row.querySelector(".product-select").value;
+
+    const units =
+        purchaseUnits[productId] || [];
+
+    const baseUnit =
+        units.find(function(unit) {
+
+            return (
+                parseFloat(
+                    unit.conversion_factor
+                ) === 1
+            );
+
+        });
+
+    const baseUnitName =
+        baseUnit
+            ? baseUnit.unit_name
+            : "base unit";
+
+    preview.textContent =
+        quantity +
+        " " +
+        unitText +
+        " = " +
+        baseQuantity.toFixed(4) +
+        " " +
+        baseUnitName;
+}
+
+
+/*
+|--------------------------------------------------------------------------
 | Add Product Row
 |--------------------------------------------------------------------------
 */
 
 function addItem() {
 
-    const tbody = document.getElementById("itemsBody");
+    const tbody =
+        document.getElementById("itemsBody");
 
-    const firstRow = tbody.querySelector(".item-row");
+    const firstRow =
+        tbody.querySelector(".item-row");
 
-    const newRow = firstRow.cloneNode(true);
+    const newRow =
+        firstRow.cloneNode(true);
 
-    /*
-    | Reset values
-    */
+    newRow.querySelector(
+        ".product-select"
+    ).value = "";
 
-    newRow.querySelector(".product-select").value = "";
+    const unitSelect =
+        newRow.querySelector(".unit-select");
 
-    newRow.querySelector(".quantity").value = "1";
+    unitSelect.innerHTML =
+        '<option value="">Select Product First</option>';
 
-    newRow.querySelector(".unit-price").value = "0";
+    unitSelect.value = "";
 
-    newRow.querySelector(".discount-percent").value = "0";
+    unitSelect.disabled = true;
 
-    newRow.querySelector(".tax-percent").value = "0";
+    newRow.querySelector(
+        ".quantity"
+    ).value = "1";
 
-    newRow.querySelector(".line-total").textContent = "0.00";
+    newRow.querySelector(
+        ".unit-price"
+    ).value = "0";
+
+    newRow.querySelector(
+        ".discount-percent"
+    ).value = "0";
+
+    newRow.querySelector(
+        ".tax-percent"
+    ).value = "0";
+
+    newRow.querySelector(
+        ".line-total"
+    ).textContent = "0.00";
+
+    newRow.querySelector(
+        ".base-preview"
+    ).textContent = "—";
 
     tbody.appendChild(newRow);
 
     calculateTotals();
 }
+
 
 /*
 |--------------------------------------------------------------------------
@@ -1528,27 +2225,50 @@ function addItem() {
 
 function removeRow(button) {
 
-    const tbody = document.getElementById("itemsBody");
+    const tbody =
+        document.getElementById("itemsBody");
 
-    const rows = tbody.querySelectorAll(".item-row");
-
-    /*
-    | Always keep at least one row
-    */
+    const rows =
+        tbody.querySelectorAll(".item-row");
 
     if (rows.length === 1) {
 
-        const row = button.closest(".item-row");
+        const row =
+            button.closest(".item-row");
 
-        row.querySelector(".product-select").value = "";
+        row.querySelector(
+            ".product-select"
+        ).value = "";
 
-        row.querySelector(".quantity").value = "1";
+        const unitSelect =
+            row.querySelector(".unit-select");
 
-        row.querySelector(".unit-price").value = "0";
+        unitSelect.innerHTML =
+            '<option value="">Select Product First</option>';
 
-        row.querySelector(".discount-percent").value = "0";
+        unitSelect.value = "";
 
-        row.querySelector(".tax-percent").value = "0";
+        unitSelect.disabled = true;
+
+        row.querySelector(
+            ".quantity"
+        ).value = "1";
+
+        row.querySelector(
+            ".unit-price"
+        ).value = "0";
+
+        row.querySelector(
+            ".discount-percent"
+        ).value = "0";
+
+        row.querySelector(
+            ".tax-percent"
+        ).value = "0";
+
+        row.querySelector(
+            ".base-preview"
+        ).textContent = "—";
 
     } else {
 
@@ -1557,6 +2277,7 @@ function removeRow(button) {
 
     calculateTotals();
 }
+
 
 /*
 |--------------------------------------------------------------------------
@@ -1570,43 +2291,56 @@ function calculateTotals() {
         document.querySelectorAll(".item-row");
 
     let subtotal = 0;
+
     let discountTotal = 0;
+
     let taxTotal = 0;
+
     let grandTotal = 0;
 
     rows.forEach(function(row) {
 
         const quantity =
             parseFloat(
-                row.querySelector(".quantity").value
+                row.querySelector(
+                    ".quantity"
+                ).value
             ) || 0;
 
         const unitPrice =
             parseFloat(
-                row.querySelector(".unit-price").value
+                row.querySelector(
+                    ".unit-price"
+                ).value
             ) || 0;
 
         const discountPercent =
             parseFloat(
-                row.querySelector(".discount-percent").value
+                row.querySelector(
+                    ".discount-percent"
+                ).value
             ) || 0;
 
         const taxPercent =
             parseFloat(
-                row.querySelector(".tax-percent").value
+                row.querySelector(
+                    ".tax-percent"
+                ).value
             ) || 0;
 
         const gross =
             quantity * unitPrice;
 
         const discount =
-            gross * (discountPercent / 100);
+            gross *
+            (discountPercent / 100);
 
         const afterDiscount =
             gross - discount;
 
         const tax =
-            afterDiscount * (taxPercent / 100);
+            afterDiscount *
+            (taxPercent / 100);
 
         const lineTotal =
             afterDiscount + tax;
@@ -1619,26 +2353,80 @@ function calculateTotals() {
 
         grandTotal += lineTotal;
 
-        row.querySelector(".line-total").textContent =
+        row.querySelector(
+            ".line-total"
+        ).textContent =
             lineTotal.toFixed(2);
+
+        updateBasePreview(row);
     });
 
-    document.getElementById("subtotal").textContent =
+    document.getElementById(
+        "subtotal"
+    ).textContent =
         subtotal.toFixed(2);
 
-    document.getElementById("discountTotal").textContent =
+    document.getElementById(
+        "discountTotal"
+    ).textContent =
         discountTotal.toFixed(2);
 
-    document.getElementById("taxTotal").textContent =
+    document.getElementById(
+        "taxTotal"
+    ).textContent =
         taxTotal.toFixed(2);
 
-    document.getElementById("grandTotal").textContent =
+    document.getElementById(
+        "grandTotal"
+    ).textContent =
         grandTotal.toFixed(2);
 }
 
+
 /*
 |--------------------------------------------------------------------------
-| Listen for Changes
+| Product Selection
+|--------------------------------------------------------------------------
+*/
+
+document.addEventListener(
+    "change",
+    function(event) {
+
+        if (
+            event.target.classList.contains(
+                "product-select"
+            )
+        ) {
+
+            const row =
+                event.target.closest(
+                    ".item-row"
+                );
+
+            populateUnits(row);
+        }
+
+        if (
+            event.target.classList.contains(
+                "unit-select"
+            )
+        ) {
+
+            const row =
+                event.target.closest(
+                    ".item-row"
+                );
+
+            unitChanged(row);
+        }
+    }
+);
+
+
+/*
+|--------------------------------------------------------------------------
+| Listen for Input Changes
 |--------------------------------------------------------------------------
 */
 
@@ -1647,10 +2435,18 @@ document.addEventListener(
     function(event) {
 
         if (
-            event.target.classList.contains("quantity") ||
-            event.target.classList.contains("unit-price") ||
-            event.target.classList.contains("discount-percent") ||
-            event.target.classList.contains("tax-percent")
+            event.target.classList.contains(
+                "quantity"
+            ) ||
+            event.target.classList.contains(
+                "unit-price"
+            ) ||
+            event.target.classList.contains(
+                "discount-percent"
+            ) ||
+            event.target.classList.contains(
+                "tax-percent"
+            )
         ) {
 
             calculateTotals();
@@ -1658,23 +2454,31 @@ document.addEventListener(
     }
 );
 
+
 /*
 |--------------------------------------------------------------------------
 | Supplier Payment Terms
 |--------------------------------------------------------------------------
 */
 
-document.getElementById("supplier_id")
-    .addEventListener("change", function() {
+document.getElementById(
+    "supplier_id"
+).addEventListener(
+    "change",
+    function() {
 
         const option =
-            this.options[this.selectedIndex];
+            this.options[
+                this.selectedIndex
+            ];
 
         const paymentTerms =
             option.dataset.paymentTerms || "";
 
         const paymentField =
-            document.getElementById("payment_terms");
+            document.getElementById(
+                "payment_terms"
+            );
 
         if (
             paymentTerms !== "" &&
@@ -1684,8 +2488,9 @@ document.getElementById("supplier_id")
             paymentField.value =
                 paymentTerms;
         }
+    }
+);
 
-    });
 
 /*
 |--------------------------------------------------------------------------

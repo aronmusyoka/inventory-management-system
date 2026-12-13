@@ -1,4 +1,4 @@
-```php
+
 <?php
 
 require_once "../auth/check_auth.php";
@@ -1343,19 +1343,3 @@ $batches = $batchStmt->fetchAll(PDO::FETCH_ASSOC);
 </body>
 
 </html>
-```
-
-Now save the file and test it with **one product that has at least one batch with quantity greater than zero**.
-
-Test this sequence:
-
-1. Select the product.
-2. Select its batch.
-3. Enter a damaged quantity smaller than the batch quantity.
-4. Select a damage reason.
-5. Submit.
-6. Confirm the success reference starts with `DMG-`.
-7. Check that both `products.current_stock` **and** `product_expiry.quantity` decreased by exactly the damaged quantity.
-8. Check `stock_movements` and confirm `movement_type = DAMAGED` and the correct `batch_id`.
-
-**Don't move to the next module yet.** Test this one first and tell me `DONE` (or paste the error if something happens).

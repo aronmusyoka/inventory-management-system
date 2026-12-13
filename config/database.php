@@ -1,4 +1,5 @@
 <?php
+date_default_timezone_set('Africa/Nairobi');
 
 $host = "localhost";
 $db_name ="inventory_system";

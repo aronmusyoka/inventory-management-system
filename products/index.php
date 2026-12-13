@@ -207,6 +207,54 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST["add_product"])) {
         ":product_image" => $product_image
     ]);
 
+    /*
+     * UNIT CONVERSION INTEGRATION
+     * Every new product automatically gets its selected unit
+     * as the base unit in product_units.
+     */
+    $newProductId = (int) $pdo->lastInsertId();
+
+    $unitStmt = $pdo->prepare(
+        "INSERT INTO product_units (
+            product_id,
+            unit_name,
+            unit_label,
+            barcode,
+            conversion_factor,
+            purchase_price,
+            selling_price,
+            wholesale_price,
+            is_base_unit,
+            is_purchase_unit,
+            is_sales_unit,
+            status
+        )
+        VALUES (
+            :product_id,
+            :unit_name,
+            :unit_label,
+            :barcode,
+            1.0000,
+            :purchase_price,
+            :selling_price,
+            :wholesale_price,
+            1,
+            1,
+            1,
+            'active'
+        )"
+    );
+
+    $unitStmt->execute([
+        ":product_id" => $newProductId,
+        ":unit_name" => $unit,
+        ":unit_label" => $unit,
+        ":barcode" => $barcode !== "" ? $barcode : null,
+        ":purchase_price" => $purchase_price,
+        ":selling_price" => $selling_price,
+        ":wholesale_price" => $wholesale_price
+    ]);
+
 
     header("Location: index.php?success=added");
     exit;
@@ -397,6 +445,32 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST["edit_product"])) {
     }
 
 
+    /*
+     * UNIT CONVERSION INTEGRATION
+     * Keep the product's base unit synchronized with the
+     * main product record whenever the product is edited.
+     */
+
+    // Check whether another unit already uses the selected name.
+    $duplicateUnitStmt = $pdo->prepare(
+        "SELECT id
+         FROM product_units
+         WHERE product_id = :product_id
+           AND unit_name = :unit_name
+           AND is_base_unit = 0
+         LIMIT 1"
+    );
+
+    $duplicateUnitStmt->execute([
+        ":product_id" => $id,
+        ":unit_name" => $unit
+    ]);
+
+    if ($duplicateUnitStmt->fetch()) {
+        header("Location: index.php?error=unit_duplicate");
+        exit;
+    }
+
     // Update product
     $stmt = $pdo->prepare(
         "UPDATE products
@@ -440,6 +514,93 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST["edit_product"])) {
         ":status" => $status,
         ":id" => $id
     ]);
+
+    // Find the existing base unit.
+    $baseUnitStmt = $pdo->prepare(
+        "SELECT id
+         FROM product_units
+         WHERE product_id = :product_id
+           AND is_base_unit = 1
+         LIMIT 1"
+    );
+
+    $baseUnitStmt->execute([
+        ":product_id" => $id
+    ]);
+
+    $baseUnit = $baseUnitStmt->fetch();
+
+    if ($baseUnit) {
+
+        $updateBaseUnit = $pdo->prepare(
+            "UPDATE product_units
+             SET
+                 unit_name = :unit_name,
+                 unit_label = :unit_label,
+                 barcode = :barcode,
+                 conversion_factor = 1.0000,
+                 purchase_price = :purchase_price,
+                 selling_price = :selling_price,
+                 wholesale_price = :wholesale_price,
+                 is_purchase_unit = 1,
+                 is_sales_unit = 1,
+                 status = 'active'
+             WHERE id = :id"
+        );
+
+        $updateBaseUnit->execute([
+            ":unit_name" => $unit,
+            ":unit_label" => $unit,
+            ":barcode" => $barcode !== "" ? $barcode : null,
+            ":purchase_price" => $purchase_price,
+            ":selling_price" => $selling_price,
+            ":wholesale_price" => $wholesale_price,
+            ":id" => $baseUnit["id"]
+        ]);
+
+    } else {
+
+        $insertBaseUnit = $pdo->prepare(
+            "INSERT INTO product_units (
+                product_id,
+                unit_name,
+                unit_label,
+                barcode,
+                conversion_factor,
+                purchase_price,
+                selling_price,
+                wholesale_price,
+                is_base_unit,
+                is_purchase_unit,
+                is_sales_unit,
+                status
+            )
+            VALUES (
+                :product_id,
+                :unit_name,
+                :unit_label,
+                :barcode,
+                1.0000,
+                :purchase_price,
+                :selling_price,
+                :wholesale_price,
+                1,
+                1,
+                1,
+                'active'
+            )"
+        );
+
+        $insertBaseUnit->execute([
+            ":product_id" => $id,
+            ":unit_name" => $unit,
+            ":unit_label" => $unit,
+            ":barcode" => $barcode !== "" ? $barcode : null,
+            ":purchase_price" => $purchase_price,
+            ":selling_price" => $selling_price,
+            ":wholesale_price" => $wholesale_price
+        ]);
+    }
 
 
     header("Location: index.php?success=updated");
@@ -870,6 +1031,12 @@ if (isset($_GET["edit"])) {
         }
 
 
+        .btn-units {
+            background: #7c3aed;
+            color: white;
+        }
+
+
         .btn-delete {
             background: #dc2626;
             color: white;
@@ -1259,6 +1426,10 @@ if (isset($_GET["edit"])) {
             <?php elseif ($_GET["error"] === "barcode"): ?>
 
                 This barcode already exists.
+
+            <?php elseif ($_GET["error"] === "unit_duplicate"): ?>
+
+                The selected unit is already configured as another unit for this product. Choose a different base unit name.
 
             <?php elseif ($_GET["error"] === "image"): ?>
 
@@ -2605,6 +2776,14 @@ if (isset($_GET["edit"])) {
                                             class="btn btn-edit"
                                         >
                                             Edit
+                                        </a>
+
+
+                                        <a
+                                            href="product_units.php?product_id=<?php echo $product["id"]; ?>"
+                                            class="btn btn-units"
+                                        >
+                                            📦 Units
                                         </a>
 
 

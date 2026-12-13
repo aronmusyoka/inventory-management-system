@@ -1,4 +1,4 @@
-```php
+
 <?php
 
 require_once "../auth/check_auth.php";
@@ -1397,4 +1397,4 @@ $batches = $batchStmt->fetchAll(PDO::FETCH_ASSOC);
 </body>
 
 </html>
-```
+

@@ -69,10 +69,13 @@ if (!$po) {
     die("Purchase Order not found.");
 }
 
-if ($po["status"] !== "APPROVED") {
+if (
+    $po["status"] !== "APPROVED" &&
+    $po["status"] !== "PARTIALLY_RECEIVED"
+) {
     die(
-        "This Purchase Order is not approved. " .
-        "Only APPROVED Purchase Orders can be used to create a GRN."
+        "This Purchase Order cannot be used to create a GRN. " .
+        "Only APPROVED or PARTIALLY_RECEIVED Purchase Orders can be used."
     );
 }
 
@@ -80,16 +83,31 @@ if ($po["status"] !== "APPROVED") {
 |--------------------------------------------------------------------------
 | LOAD PURCHASE ORDER ITEMS
 |--------------------------------------------------------------------------
+|
+| IMPORTANT:
+| The conversion factor is loaded from the PO item.
+| We do NOT read the current product_units conversion factor.
+| This protects historical purchasing transactions.
+|
 */
 
 $item_stmt = $pdo->prepare("
     SELECT
         poi.id,
         poi.product_id,
+
+        poi.unit_id,
+        poi.unit_name,
+        poi.conversion_factor,
+
         poi.description,
+
         poi.ordered_quantity,
+        poi.ordered_base_quantity,
+
         poi.received_quantity,
         poi.outstanding_quantity,
+
         poi.unit_price,
         poi.discount_percent,
         poi.tax_percent,
@@ -97,7 +115,7 @@ $item_stmt = $pdo->prepare("
 
         p.product_name,
         p.sku,
-        p.unit
+        p.unit AS base_unit
 
     FROM purchase_order_items poi
 
@@ -145,7 +163,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $posted_csrf
             )
         ) {
-            throw new Exception("Invalid security token. Please refresh the page and try again.");
+            throw new Exception(
+                "Invalid security token. Please refresh the page and try again."
+            );
         }
 
         /*
@@ -170,7 +190,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         |--------------------------------------------------------------------------
         */
 
-        $received_date = trim($_POST["received_date"] ?? "");
+        $received_date = trim(
+            $_POST["received_date"] ?? ""
+        );
 
         $supplier_delivery_note = trim(
             $_POST["supplier_delivery_note"] ?? ""
@@ -194,7 +216,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         /*
         |--------------------------------------------------------------------------
-        | BASIC DATE VALIDATION
+        | DATE VALIDATION
         |--------------------------------------------------------------------------
         */
 
@@ -224,11 +246,17 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         /*
         |--------------------------------------------------------------------------
-        | LOCK PURCHASE ORDER
+        | START TRANSACTION
         |--------------------------------------------------------------------------
         */
 
         $pdo->beginTransaction();
+
+        /*
+        |--------------------------------------------------------------------------
+        | LOCK PURCHASE ORDER
+        |--------------------------------------------------------------------------
+        */
 
         $lock_po = $pdo->prepare("
             SELECT
@@ -252,9 +280,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             throw new Exception("Purchase Order not found.");
         }
 
-        if ($locked_po["status"] !== "APPROVED") {
+        /*
+        |--------------------------------------------------------------------------
+        | ALLOWED PO STATUS
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            $locked_po["status"] !== "APPROVED" &&
+            $locked_po["status"] !== "PARTIALLY_RECEIVED"
+        ) {
             throw new Exception(
-                "This Purchase Order is no longer APPROVED."
+                "This Purchase Order is no longer available for receiving."
             );
         }
 
@@ -269,14 +306,25 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 poi.id,
                 poi.purchase_order_id,
                 poi.product_id,
+
+                poi.unit_id,
+                poi.unit_name,
+                poi.conversion_factor,
+
                 poi.ordered_quantity,
+                poi.ordered_base_quantity,
+
                 poi.received_quantity,
                 poi.outstanding_quantity,
+
                 poi.unit_price,
                 poi.discount_percent,
                 poi.tax_percent
+
             FROM purchase_order_items poi
+
             WHERE poi.purchase_order_id = :po_id
+
             FOR UPDATE
         ");
 
@@ -287,11 +335,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $db_items = [];
 
         while ($row = $lock_items->fetch(PDO::FETCH_ASSOC)) {
+
             $db_items[(int)$row["id"]] = $row;
         }
 
         if (empty($db_items)) {
-            throw new Exception("This Purchase Order has no items.");
+            throw new Exception(
+                "This Purchase Order has no items."
+            );
         }
 
         /*
@@ -326,6 +377,36 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             }
 
             $db_item = $db_items[$item_id];
+
+            /*
+            |--------------------------------------------------------------------------
+            | PURCHASE UNIT & CONVERSION
+            |--------------------------------------------------------------------------
+            */
+
+            $unit_id = !empty($db_item["unit_id"])
+                ? (int)$db_item["unit_id"]
+                : null;
+
+            $unit_name = trim(
+                (string)($db_item["unit_name"] ?? "")
+            );
+
+            $conversion_factor = (float)(
+                $db_item["conversion_factor"] ?? 1
+            );
+
+            /*
+            | A valid conversion factor must always be positive.
+            */
+
+            if ($conversion_factor <= 0) {
+                throw new Exception(
+                    "Invalid conversion factor for Purchase Order item #" .
+                    $item_id .
+                    "."
+                );
+            }
 
             /*
             |--------------------------------------------------------------------------
@@ -407,7 +488,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             /*
             |--------------------------------------------------------------------------
-            | SKIP COMPLETELY EMPTY ITEMS
+            | SKIP EMPTY ITEMS
             |--------------------------------------------------------------------------
             */
 
@@ -429,6 +510,37 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             }
 
             $has_received_quantity = true;
+
+            /*
+            |--------------------------------------------------------------------------
+            | BASE QUANTITY CALCULATIONS
+            |--------------------------------------------------------------------------
+            |
+            | Example:
+            |
+            | Crate = 24 Bottles
+            |
+            | Received = 2 Crates
+            |
+            | Base received = 2 × 24 = 48 Bottles
+            |
+            */
+
+            $received_base_quantity =
+                $received_quantity *
+                $conversion_factor;
+
+            $accepted_base_quantity =
+                $accepted_quantity *
+                $conversion_factor;
+
+            $rejected_base_quantity =
+                $rejected_quantity *
+                $conversion_factor;
+
+            $damaged_base_quantity =
+                $damaged_quantity *
+                $conversion_factor;
 
             /*
             |--------------------------------------------------------------------------
@@ -484,7 +596,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         "."
                     );
                 }
+
             } else {
+
                 $expiry_date = null;
             }
 
@@ -492,10 +606,19 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             |--------------------------------------------------------------------------
             | UNIT COST
             |--------------------------------------------------------------------------
+            |
+            | Unit cost remains the cost of the PURCHASE UNIT.
+            |
+            | Example:
+            |
+            | 1 Crate = KES 1,850
+            | 2 Crates = KES 3,700
+            |
             */
 
             $unit_cost = (float)(
-                $posted["unit_cost"] ?? $db_item["unit_price"]
+                $posted["unit_cost"] ??
+                $db_item["unit_price"]
             );
 
             if ($unit_cost < 0) {
@@ -539,8 +662,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             );
 
             if (
-                ($rejected_quantity > 0 ||
-                 $damaged_quantity > 0) &&
+                (
+                    $rejected_quantity > 0 ||
+                    $damaged_quantity > 0
+                ) &&
                 $rejection_reason === ""
             ) {
                 throw new Exception(
@@ -598,34 +723,76 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             */
 
             $grn_items[] = [
-                "purchase_order_item_id" => $item_id,
-                "product_id" => (int)$db_item["product_id"],
-                "batch_number" => $batch_number !== ""
+
+                "purchase_order_item_id" =>
+                    $item_id,
+
+                "product_id" =>
+                    (int)$db_item["product_id"],
+
+                "unit_id" =>
+                    $unit_id,
+
+                "unit_name" =>
+                    $unit_name !== ""
+                    ? $unit_name
+                    : null,
+
+                "conversion_factor" =>
+                    $conversion_factor,
+
+                "batch_number" =>
+                    $batch_number !== ""
                     ? $batch_number
                     : "N/A",
-                "expiry_date" => $expiry_date,
+
+                "expiry_date" =>
+                    $expiry_date,
+
                 "ordered_quantity" =>
                     (float)$db_item["ordered_quantity"],
+
                 "received_quantity" =>
                     $received_quantity,
+
+                "received_base_quantity" =>
+                    $received_base_quantity,
+
                 "accepted_quantity" =>
                     $accepted_quantity,
+
+                "accepted_base_quantity" =>
+                    $accepted_base_quantity,
+
                 "rejected_quantity" =>
                     $rejected_quantity,
+
+                "rejected_base_quantity" =>
+                    $rejected_base_quantity,
+
                 "damaged_quantity" =>
                     $damaged_quantity,
+
+                "damaged_base_quantity" =>
+                    $damaged_base_quantity,
+
                 "unit_cost" =>
                     $unit_cost,
+
                 "tax_percent" =>
                     $tax_percent,
+
                 "tax_amount" =>
                     $tax_amount,
+
                 "line_total" =>
                     $line_total,
+
                 "rejection_reason" =>
                     $rejection_reason !== ""
                     ? $rejection_reason
                     : null,
+
                 "notes" =>
                     $item_notes !== ""
                     ? $item_notes
@@ -682,7 +849,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             ]);
 
             if (!$check_grn->fetch()) {
+
                 $grn_number = $candidate;
+
                 break;
             }
         }
@@ -733,6 +902,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         ");
 
         $insert_grn->execute([
+
             ":grn_number" =>
                 $grn_number,
 
@@ -791,38 +961,73 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         $insert_item = $pdo->prepare("
             INSERT INTO goods_received_items (
+
                 goods_received_id,
                 purchase_order_item_id,
                 product_id,
+
+                unit_id,
+                unit_name,
+                conversion_factor,
+
                 batch_number,
                 expiry_date,
+
                 ordered_quantity,
+
                 received_quantity,
+                received_base_quantity,
+
                 accepted_quantity,
+                accepted_base_quantity,
+
                 rejected_quantity,
+                rejected_base_quantity,
+
                 damaged_quantity,
+                damaged_base_quantity,
+
                 unit_cost,
                 tax_percent,
                 tax_amount,
                 line_total,
+
                 rejection_reason,
                 notes
             )
+
             VALUES (
+
                 :goods_received_id,
                 :purchase_order_item_id,
                 :product_id,
+
+                :unit_id,
+                :unit_name,
+                :conversion_factor,
+
                 :batch_number,
                 :expiry_date,
+
                 :ordered_quantity,
+
                 :received_quantity,
+                :received_base_quantity,
+
                 :accepted_quantity,
+                :accepted_base_quantity,
+
                 :rejected_quantity,
+                :rejected_base_quantity,
+
                 :damaged_quantity,
+                :damaged_base_quantity,
+
                 :unit_cost,
                 :tax_percent,
                 :tax_amount,
                 :line_total,
+
                 :rejection_reason,
                 :notes
             )
@@ -831,6 +1036,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         foreach ($grn_items as $item) {
 
             $insert_item->execute([
+
                 ":goods_received_id" =>
                     $grn_id,
 
@@ -839,6 +1045,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                 ":product_id" =>
                     $item["product_id"],
+
+                ":unit_id" =>
+                    $item["unit_id"],
+
+                ":unit_name" =>
+                    $item["unit_name"],
+
+                ":conversion_factor" =>
+                    $item["conversion_factor"],
 
                 ":batch_number" =>
                     $item["batch_number"],
@@ -852,14 +1067,26 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 ":received_quantity" =>
                     $item["received_quantity"],
 
+                ":received_base_quantity" =>
+                    $item["received_base_quantity"],
+
                 ":accepted_quantity" =>
                     $item["accepted_quantity"],
+
+                ":accepted_base_quantity" =>
+                    $item["accepted_base_quantity"],
 
                 ":rejected_quantity" =>
                     $item["rejected_quantity"],
 
+                ":rejected_base_quantity" =>
+                    $item["rejected_base_quantity"],
+
                 ":damaged_quantity" =>
                     $item["damaged_quantity"],
+
+                ":damaged_base_quantity" =>
+                    $item["damaged_base_quantity"],
 
                 ":unit_cost" =>
                     $item["unit_cost"],
@@ -891,7 +1118,55 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             "status" => null
         ], JSON_UNESCAPED_UNICODE);
 
+        $audit_item_summary = [];
+
+        foreach ($grn_items as $item) {
+
+            $audit_item_summary[] = [
+
+                "purchase_order_item_id" =>
+                    $item["purchase_order_item_id"],
+
+                "product_id" =>
+                    $item["product_id"],
+
+                "unit_id" =>
+                    $item["unit_id"],
+
+                "unit_name" =>
+                    $item["unit_name"],
+
+                "conversion_factor" =>
+                    $item["conversion_factor"],
+
+                "received_quantity" =>
+                    $item["received_quantity"],
+
+                "received_base_quantity" =>
+                    $item["received_base_quantity"],
+
+                "accepted_quantity" =>
+                    $item["accepted_quantity"],
+
+                "accepted_base_quantity" =>
+                    $item["accepted_base_quantity"],
+
+                "rejected_quantity" =>
+                    $item["rejected_quantity"],
+
+                "rejected_base_quantity" =>
+                    $item["rejected_base_quantity"],
+
+                "damaged_quantity" =>
+                    $item["damaged_quantity"],
+
+                "damaged_base_quantity" =>
+                    $item["damaged_base_quantity"]
+            ];
+        }
+
         $audit_new = json_encode([
+
             "grn_number" =>
                 $grn_number,
 
@@ -911,7 +1186,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $total_amount,
 
             "items_count" =>
-                count($grn_items)
+                count($grn_items),
+
+            "unit_conversion_items" =>
+                $audit_item_summary
+
         ], JSON_UNESCAPED_UNICODE);
 
         $audit = $pdo->prepare("
@@ -936,6 +1215,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         ");
 
         $audit->execute([
+
             ":entity_type" =>
                 "GOODS_RECEIVED",
 
@@ -950,7 +1230,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $grn_number .
                 " created against Purchase Order " .
                 $locked_po["po_number"] .
-                ". Stock was not updated.",
+                ". Unit conversion quantities were recorded. Stock was not updated.",
 
             ":old_values" =>
                 $audit_old,
@@ -972,7 +1252,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         /*
         |--------------------------------------------------------------------------
-        | REDIRECT TO GRN VIEW
+        | REDIRECT
         |--------------------------------------------------------------------------
         */
 
@@ -1109,7 +1389,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         table {
             width: 100%;
-            min-width: 1500px;
+            min-width: 1750px;
             border-collapse: collapse;
         }
 
@@ -1138,6 +1418,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         .outstanding {
             color: #2563eb;
+            font-weight: bold;
+        }
+
+        .conversion {
+            color: #7c3aed;
+            font-weight: bold;
+        }
+
+        .base-preview {
+            margin-top: 4px;
+            color: #059669;
+            font-size: 11px;
             font-weight: bold;
         }
 
@@ -1259,7 +1551,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         </h1>
 
         <p>
-            Record goods physically received against this approved purchase order.
+            Record goods physically received against this purchase order.
         </p>
 
         <div class="info-grid">
@@ -1332,12 +1624,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     <div class="notice">
 
-        <strong>GRN creation does not update stock.</strong>
+        <strong>Unit conversion is preserved from the Purchase Order.</strong>
 
         <br>
 
-        Accepted goods will only enter inventory when the GRN is
-        completed.
+        Received quantities are entered in the purchase unit.
+        The system automatically calculates the equivalent base-stock quantity.
+
+        <br><br>
+
+        <strong>Important:</strong>
+        Creating the GRN does not update inventory yet.
+        Stock will be updated when the GRN is completed.
 
     </div>
 
@@ -1481,7 +1779,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                         <th>SKU</th>
 
-                        <th>Unit</th>
+                        <th>Purchase Unit</th>
+
+                        <th>Conversion</th>
 
                         <th>Ordered</th>
 
@@ -1491,7 +1791,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                         <th>Received Qty</th>
 
+                        <th>Base Qty</th>
+
                         <th>Accepted Qty</th>
+
+                        <th>Accepted Base</th>
 
                         <th>Rejected Qty</th>
 
@@ -1524,6 +1828,38 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         $posted_item =
                             $_POST["items"][$item_id] ??
                             [];
+
+                        $conversion_factor =
+                            (float)($item["conversion_factor"] ?? 1);
+
+                        if ($conversion_factor <= 0) {
+                            $conversion_factor = 1;
+                        }
+
+                        $unit_name =
+                            trim((string)($item["unit_name"] ?? ""));
+
+                        if ($unit_name === "") {
+                            $unit_name = $item["base_unit"];
+                        }
+
+                        $posted_received =
+                            (float)(
+                                $posted_item["received_quantity"] ?? 0
+                            );
+
+                        $posted_accepted =
+                            (float)(
+                                $posted_item["accepted_quantity"] ?? 0
+                            );
+
+                        $received_base_preview =
+                            $posted_received *
+                            $conversion_factor;
+
+                        $accepted_base_preview =
+                            $posted_accepted *
+                            $conversion_factor;
 
                         ?>
 
@@ -1579,7 +1915,43 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
 
                             <td>
-                                <?= htmlspecialchars($item["unit"]) ?>
+
+                                <strong>
+                                    <?= htmlspecialchars($unit_name) ?>
+                                </strong>
+
+                                <div class="small">
+
+                                    Base:
+                                    <?= htmlspecialchars(
+                                        $item["base_unit"]
+                                    ) ?>
+
+                                </div>
+
+                            </td>
+
+
+                            <td>
+
+                                <span class="conversion">
+
+                                    1
+                                    <?= htmlspecialchars($unit_name) ?>
+
+                                    =
+
+                                    <?= number_format(
+                                        $conversion_factor,
+                                        4
+                                    ) ?>
+
+                                    <?= htmlspecialchars(
+                                        $item["base_unit"]
+                                    ) ?>
+
+                                </span>
+
                             </td>
 
 
@@ -1589,6 +1961,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                                     (float)$item["ordered_quantity"],
                                     2
                                 ) ?>
+
+                                <div class="small">
+                                    <?= htmlspecialchars($unit_name) ?>
+                                </div>
 
                             </td>
 
@@ -1600,6 +1976,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                                     2
                                 ) ?>
 
+                                <div class="small">
+                                    <?= htmlspecialchars($unit_name) ?>
+                                </div>
+
                             </td>
 
 
@@ -1609,6 +1989,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                                     (float)$item["outstanding_quantity"],
                                     2
                                 ) ?>
+
+                                <div class="small">
+                                    <?= htmlspecialchars($unit_name) ?>
+                                </div>
 
                             </td>
 
@@ -1626,7 +2010,30 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                                     value="<?= htmlspecialchars(
                                         $posted_item["received_quantity"] ?? "0"
                                     ) ?>"
+                                    class="received-input"
+                                    data-item-id="<?= $item_id ?>"
+                                    data-factor="<?= htmlspecialchars(
+                                        $conversion_factor
+                                    ) ?>"
                                 >
+
+                            </td>
+
+
+                            <td>
+
+                                <div
+                                    class="base-preview"
+                                    id="received-base-<?= $item_id ?>"
+                                >
+                                    <?= number_format(
+                                        $received_base_preview,
+                                        4
+                                    ) ?>
+                                    <?= htmlspecialchars(
+                                        $item["base_unit"]
+                                    ) ?>
+                                </div>
 
                             </td>
 
@@ -1641,7 +2048,30 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                                     value="<?= htmlspecialchars(
                                         $posted_item["accepted_quantity"] ?? "0"
                                     ) ?>"
+                                    class="accepted-input"
+                                    data-item-id="<?= $item_id ?>"
+                                    data-factor="<?= htmlspecialchars(
+                                        $conversion_factor
+                                    ) ?>"
                                 >
+
+                            </td>
+
+
+                            <td>
+
+                                <div
+                                    class="base-preview"
+                                    id="accepted-base-<?= $item_id ?>"
+                                >
+                                    <?= number_format(
+                                        $accepted_base_preview,
+                                        4
+                                    ) ?>
+                                    <?= htmlspecialchars(
+                                        $item["base_unit"]
+                                    ) ?>
+                                </div>
 
                             </td>
 
@@ -1716,6 +2146,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                                         $item["unit_price"]
                                     ) ?>"
                                 >
+
+                                <div class="small">
+                                    Per <?= htmlspecialchars($unit_name) ?>
+                                </div>
 
                             </td>
 
@@ -1816,6 +2250,77 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     </form>
 
 </div>
+
+
+<script>
+
+/*
+|--------------------------------------------------------------------------
+| LIVE BASE QUANTITY PREVIEW
+|--------------------------------------------------------------------------
+|
+| This is only a visual preview.
+| The server independently recalculates the quantities.
+|
+*/
+
+function updateBasePreview(input, targetId) {
+
+    const quantity =
+        parseFloat(input.value) || 0;
+
+    const factor =
+        parseFloat(input.dataset.factor) || 1;
+
+    const baseQuantity =
+        quantity * factor;
+
+    const target =
+        document.getElementById(targetId);
+
+    if (!target) {
+        return;
+    }
+
+    target.textContent =
+        baseQuantity.toFixed(4);
+}
+
+
+document.querySelectorAll(".received-input").forEach(function(input) {
+
+    input.addEventListener("input", function() {
+
+        const itemId =
+            this.dataset.itemId;
+
+        updateBasePreview(
+            this,
+            "received-base-" + itemId
+        );
+
+    });
+
+});
+
+
+document.querySelectorAll(".accepted-input").forEach(function(input) {
+
+    input.addEventListener("input", function() {
+
+        const itemId =
+            this.dataset.itemId;
+
+        updateBasePreview(
+            this,
+            "accepted-base-" + itemId
+        );
+
+    });
+
+});
+
+</script>
 
 </body>
 
