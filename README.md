@@ -91,4 +91,3 @@ The integration is currently intended for development and testing purposes, not 
 
 **Project Type:** Web-Based Inventory and Point of Sale System
 
-**Development Status:** Ongoing Development
