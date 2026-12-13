@@ -57,22 +57,29 @@ The integration is currently intended for development and testing purposes, not 
 
 ## 5. Screenshots
 
-Screenshots of the system interfaces and major modules will be added here.
-
 ### Dashboard
-![Inventory Dashboard](screenshots/-dashboard.png)
+![Inventory Dashboard](screenshots/dashboard.png)
 
-### Point of Sale (POS)
-_Add POS screenshot here._
+### Point of Sale (POS) – Screenshot 1
+![POS Interface 1](screenshots/pos%201.png)
+
+### Point of Sale (POS) – Screenshot 2
+![POS Interface 2](screenshots/pos2.png)
+
+### Product Management
+![Product Management](screenshots/product.png)
 
 ### Stock Management
-_Add stock management screenshot here._
+![Stock Management](screenshots/stock.png)
 
 ### Purchasing Management
-_Add purchasing screenshot here._
+![Purchasing Management](screenshots/purchase.png)
 
-### Reports and Analysis
-_Add reports screenshot here._
+### Credit Sales
+![Credit Sales](screenshots/credit%20sales.png)
+
+### User Management
+![User Management](screenshots/user.png)
 
 ## 6. Developer Information
 
