@@ -60,7 +60,7 @@ The integration is currently intended for development and testing purposes, not 
 Screenshots of the system interfaces and major modules will be added here.
 
 ### Dashboard
-_Add dashboard screenshot here._
+![Inventory Dashboard](screenshots/01-dashboard.png)
 
 ### Point of Sale (POS)
 _Add POS screenshot here._
